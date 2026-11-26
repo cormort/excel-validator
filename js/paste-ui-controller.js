@@ -17,8 +17,32 @@ const PasteUIController = {
      */
     init() {
         this._cacheElements();
+        this._restoreSavedConfig();
         this._bindEvents();
         this._updateUIForMode(this.selectedMode);
+    },
+
+    _restoreSavedConfig() {
+        const saved = typeof GridShared !== 'undefined' ? GridShared.loadSavedConfig() : null;
+        if (!saved) return;
+        if (saved.keyword1 !== undefined && this.elements.keyword1) this.elements.keyword1.value = saved.keyword1;
+        if (saved.keyword2 !== undefined && this.elements.keyword2) this.elements.keyword2.value = saved.keyword2;
+        if (saved.sumDirection && this.elements.sumDirection) this.elements.sumDirection.value = saved.sumDirection;
+        if (saved.tolerance !== undefined && this.elements.tolerance) this.elements.tolerance.value = saved.tolerance;
+        if (saved.checkGrandTotal !== undefined && this.elements.checkGrandTotal) {
+            this.elements.checkGrandTotal.checked = !!saved.checkGrandTotal;
+        }
+    },
+
+    _persistConfig() {
+        if (typeof GridShared === 'undefined') return;
+        GridShared.saveConfig({
+            keyword1: this.elements.keyword1?.value ?? '',
+            keyword2: this.elements.keyword2?.value ?? '',
+            sumDirection: this.elements.sumDirection?.value ?? 'top',
+            tolerance: this.elements.tolerance?.value ?? '1',
+            checkGrandTotal: !!this.elements.checkGrandTotal?.checked,
+        });
     },
 
     /**
@@ -37,6 +61,7 @@ const PasteUIController = {
             btnLogicConfig: document.getElementById('p-btnLogicConfig'),
             btnValidate: document.getElementById('p-btnValidate'),
             btnDownload: document.getElementById('p-btnDownload'),
+            btnDownloadXlsx: document.getElementById('p-btnDownloadXlsx'),
             btnReset: document.getElementById('p-btnReset'),
             btnModeHelp: document.getElementById('p-btnModeHelp'),
 
@@ -55,16 +80,21 @@ const PasteUIController = {
             startCol: document.getElementById('p-startCol'),
             endCol: document.getElementById('p-endCol'),
 
-            // 關鍵字設定
+            // 關鍵字與進階邏輯設定
+            logicPreset: document.getElementById('p-logicPreset'),
             keyword1: document.getElementById('p-keyword1'),
             keyword2: document.getElementById('p-keyword2'),
             sumDirection: document.getElementById('p-sumDirection'),
             sumDirectionGroup: document.getElementById('p-sumDirectionGroup'),
+            tolerance: document.getElementById('p-tolerance'),
+            checkGrandTotal: document.getElementById('p-checkGrandTotal'),
+            checkGrandTotalGroup: document.getElementById('p-checkGrandTotalGroup'),
 
             // 智能偵測
             smartDetectPanel: document.getElementById('p-smartDetectPanel'),
             smartDetectResult: document.getElementById('p-smartDetectResult'),
             btnApplyRecommend: document.getElementById('p-btnApplyRecommend'),
+            btnDismissSmartDetect: document.getElementById('p-btnDismissSmartDetect'),
 
             // 表格
             gridContainer: document.getElementById('p-gridContainer'),
@@ -77,6 +107,8 @@ const PasteUIController = {
             errorPanel: document.getElementById('p-errorPanel'),
             errorCount: document.getElementById('p-errorCount'),
             errorDiff: document.getElementById('p-errorDiff'),
+            errorList: document.getElementById('p-errorList'),
+            btnFilterErrors: document.getElementById('p-btnFilterErrors'),
             btnPrevError: document.getElementById('p-btnPrevError'),
             btnNextError: document.getElementById('p-btnNextError'),
 
@@ -162,9 +194,12 @@ const PasteUIController = {
             PasteApp.runValidation();
         });
 
-        // 下載報告
+        // 下載報告 (HTML & Excel)
         this.elements.btnDownload?.addEventListener('click', () => {
             PasteApp.downloadReport();
+        });
+        this.elements.btnDownloadXlsx?.addEventListener('click', () => {
+            PasteApp.downloadExcel();
         });
 
         // 重置
@@ -175,27 +210,56 @@ const PasteUIController = {
             this.elements.pasteInput.value = '';
         });
 
-        // 錯誤導航
+        // 錯誤導航與篩選
         this.elements.btnPrevError?.addEventListener('click', () => {
             this.navigateError('prev');
         });
         this.elements.btnNextError?.addEventListener('click', () => {
             this.navigateError('next');
         });
+        this.elements.btnFilterErrors?.addEventListener('click', () => {
+            const active = PasteApp.toggleErrorFilter();
+            this.elements.btnFilterErrors?.classList.toggle('active', active);
+        });
 
-        // 設定變更時重新渲染
+        // 範圍設定變更：清除舊錯誤並重繪，標題列變更時重跑智能偵測
         ['p-headerRow', 'p-endRow', 'p-startCol', 'p-endCol'].forEach(id => {
             document.getElementById(id)?.addEventListener('change', () => {
+                PasteValidator.reset();
+                this.currentErrorIndex = 0;
+                this.elements.errorPanel?.classList.add('hidden');
+                this.elements.btnFilterErrors?.classList.remove('active');
+                PasteApp.onlyErrors = false;
+                PasteApp._setActionState({ canValidate: PasteApp.isLoaded, canDownload: false, success: false });
+                if (id === 'p-headerRow' && PasteApp.isLoaded) PasteApp._runSmartDetection(false);
                 PasteApp.renderGrid();
             });
         });
 
-        // 套用推薦
+        // 預設範本與設定儲存
+        this.elements.logicPreset?.addEventListener('change', (e) => {
+            const preset = GridShared?.PRESETS?.[e.target.value];
+            if (!preset) return;
+            if (this.elements.keyword1) this.elements.keyword1.value = preset.keyword1;
+            if (this.elements.keyword2) this.elements.keyword2.value = preset.keyword2;
+            if (this.elements.sumDirection) this.elements.sumDirection.value = preset.sumDirection;
+            this._persistConfig();
+        });
+
+        ['p-keyword1', 'p-keyword2', 'p-sumDirection', 'p-tolerance', 'p-checkGrandTotal'].forEach(id => {
+            document.getElementById(id)?.addEventListener('change', () => this._persistConfig());
+        });
+
+        // 套用與關閉智能推薦
         this.elements.btnApplyRecommend?.addEventListener('click', () => {
             if (this.recommendedMode) {
                 this.selectMode(this.recommendedMode);
                 this.elements.calcMode.value = this.recommendedMode;
+                this._autoSelectNameCol();
             }
+        });
+        this.elements.btnDismissSmartDetect?.addEventListener('click', () => {
+            this.elements.smartDetectPanel?.classList.add('hidden');
         });
     },
 
@@ -227,28 +291,41 @@ const PasteUIController = {
         const isManualMode = ['horizontal', 'vertical_row'].includes(mode);
 
         if (this.elements.btnLogicConfig) {
-            this.elements.btnLogicConfig.style.display = isKeywordMode ? '' : 'none';
+            this.elements.btnLogicConfig.style.display = '';
         }
         if (this.elements.sumDirectionGroup) {
             this.elements.sumDirectionGroup.style.display = mode === 'vertical_group' ? '' : 'none';
         }
+        if (this.elements.checkGrandTotalGroup) {
+            this.elements.checkGrandTotalGroup.style.display = mode === 'vertical_group' ? '' : 'none';
+        }
+        const needsNameCol = ['vertical_group', 'vertical_indent'].includes(mode);
         if (this.elements.logicHint) {
-            if (isManualMode && PasteApp.isLoaded) {
+            if ((isManualMode || needsNameCol) && PasteApp.isLoaded) {
                 this.elements.logicHint.classList.remove('hidden');
-                const hintText = mode === 'horizontal'
-                    ? '請點選欄位標題組合算式（最後點選的為結果欄）'
-                    : '請點選列號組合算式（最後點選的為結果列）';
-                if (this.elements.logicHintText) this.elements.logicHintText.textContent = hintText;
             } else {
                 this.elements.logicHint.classList.add('hidden');
             }
         }
     },
 
+    _autoSelectNameCol() {
+        const col = this._recommendedTextCol;
+        if (
+            col !== undefined &&
+            col !== null &&
+            ['vertical_group', 'vertical_indent'].includes(this.selectedMode) &&
+            this.selectedIndices.length === 0
+        ) {
+            this.selectedIndices = [col];
+            PasteApp.updateSelectionVisuals();
+        }
+    },
+
     /**
      * 顯示智能偵測
      */
-    showSmartDetection(result) {
+    showSmartDetection(result, autoApply = true) {
         const panel = this.elements.smartDetectPanel;
         if (!panel) return;
 
@@ -258,39 +335,88 @@ const PasteUIController = {
         }
 
         this.recommendedMode = result.mode;
+        this._recommendedTextCol = result.analysis?.textCols?.[0] ?? null;
         const modeInfo = SmartDetect.getModeInfo(result.mode);
+        const reasonStr = result.reasons.join('、');
 
-        if (this.elements.smartDetectResult) {
-            this.elements.smartDetectResult.textContent = `${modeInfo.name} (${result.confidence}% 信心度) - ${result.reasons.join('、')}`;
+        panel.classList.remove('hidden', 'is-applied');
+        if (this.elements.btnApplyRecommend) {
+            this.elements.btnApplyRecommend.classList.remove('hidden');
         }
 
-        panel.classList.remove('hidden');
+        if (this.elements.smartDetectResult) {
+            this.elements.smartDetectResult.textContent = `${modeInfo.name} (${result.confidence}% 信心度) - ${reasonStr}`;
+        }
 
-        if (result.confidence >= 70) {
+        if (autoApply && result.confidence >= 70) {
             this.selectMode(result.mode);
             this.elements.calcMode.value = result.mode;
+            this._autoSelectNameCol();
+            panel.classList.add('is-applied');
+            if (this.elements.btnApplyRecommend) {
+                this.elements.btnApplyRecommend.classList.add('hidden');
+            }
+            if (this.elements.smartDetectResult) {
+                this.elements.smartDetectResult.textContent = `已自動套用「${modeInfo.name}」（${reasonStr}）`;
+            }
             this.showToast('success', `智能推薦已套用：${modeInfo.name}`);
-            panel.classList.add('hidden');
         }
     },
 
     /**
      * 更新錯誤面板
      */
-    updateErrorPanel(results) {
+    updateErrorPanel(results, headers = []) {
         const panel = this.elements.errorPanel;
         if (!panel) return;
 
         if (!results.hasErrors) {
             panel.classList.add('hidden');
+            if (this.elements.errorList) this.elements.errorList.innerHTML = '';
             return;
         }
 
         panel.classList.remove('hidden');
+        this.elements.btnFilterErrors?.classList.remove('active');
         if (this.elements.errorCount) this.elements.errorCount.textContent = results.errorCount;
         if (this.elements.errorDiff) {
             const diff = results.totalDiff;
             this.elements.errorDiff.textContent = (diff >= 0 ? '+' : '') + diff.toLocaleString();
+        }
+
+        if (this.elements.errorList) {
+            const list = this.elements.errorList;
+            list.innerHTML = '';
+            results.errorList.forEach((err, idx) => {
+                const item = document.createElement('button');
+                item.type = 'button';
+                item.className = 'error-list-item';
+                const colName = typeof ReportGenerator !== 'undefined'
+                    ? ReportGenerator._getCellName(err.row, err.col)
+                    : `R${err.row + 1}C${err.col + 1}`;
+                const headerLabel = headers[err.col] ? ` (${headers[err.col]})` : '';
+
+                const loc = document.createElement('span');
+                loc.className = 'error-list-loc';
+                loc.textContent = `${colName}${headerLabel}`;
+
+                const msg = document.createElement('span');
+                msg.className = 'error-list-msg';
+                msg.textContent = err.message;
+
+                item.appendChild(loc);
+                item.appendChild(msg);
+                item.addEventListener('click', () => {
+                    this.currentErrorIndex = idx;
+                    const cell = document.querySelector(`#paste-page [data-row="${err.row}"][data-col="${err.col}"]`);
+                    if (cell) {
+                        cell.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+                        cell.classList.add('highlight');
+                        setTimeout(() => cell.classList.remove('highlight'), 2000);
+                    }
+                });
+                list.appendChild(item);
+            });
         }
     },
 
@@ -336,7 +462,7 @@ const PasteUIController = {
         } else {
             this.selectedSigns.set(index, -1);
         }
-        PasteApp.renderGrid();
+        PasteApp.updateSelectionVisuals();
     },
 
     /**
@@ -345,7 +471,7 @@ const PasteUIController = {
     clearSelection() {
         this.selectedIndices = [];
         this.selectedSigns.clear();
-        PasteApp.renderGrid();
+        PasteApp.updateSelectionVisuals();
     },
 
     /**
@@ -362,7 +488,7 @@ const PasteUIController = {
             this.selectedIndices.push(to);
             this.selectedSigns.set(to, 1);
         }
-        PasteApp.renderGrid();
+        PasteApp.updateSelectionVisuals();
     },
 
     /**
@@ -376,20 +502,7 @@ const PasteUIController = {
      * Toast (共用主頁容器)
      */
     showToast(type, message, duration = 3000) {
-        const container = this.elements.toastContainer;
-        if (!container) return;
-
-        const toast = document.createElement('div');
-        toast.className = `toast toast-${type}`;
-        toast.innerHTML = `
-            <span class="toast-icon">${type === 'success' ? '✅' : '❌'}</span>
-            <span class="toast-message">${message}</span>
-        `;
-        container.appendChild(toast);
-        setTimeout(() => {
-            toast.style.animation = 'slideOut 0.3s ease forwards';
-            setTimeout(() => toast.remove(), 300);
-        }, duration);
+        GridShared.showToast(this.elements.toastContainer, type, message, duration);
     },
 
     /**
@@ -400,23 +513,28 @@ const PasteUIController = {
         this.selectedSigns.clear();
         this.currentErrorIndex = 0;
         this.elements.errorPanel?.classList.add('hidden');
+        this.elements.btnFilterErrors?.classList.remove('active');
+        if (this.elements.errorList) this.elements.errorList.innerHTML = '';
     },
 
     /**
      * 取得設定值
      */
     getSettings() {
+        const tolVal = parseFloat(this.elements.tolerance?.value);
         return {
             mode: this.selectedMode,
-            headerRow: parseInt(this.elements.headerRow?.value) || 1,
-            endRow: parseInt(this.elements.endRow?.value) || null,
-            startCol: parseInt(this.elements.startCol?.value) || 1,
-            endCol: parseInt(this.elements.endCol?.value) || null,
+            headerRow: parseInt(this.elements.headerRow?.value, 10) || 1,
+            endRow: parseInt(this.elements.endRow?.value, 10) || null,
+            startCol: parseInt(this.elements.startCol?.value, 10) || 1,
+            endCol: parseInt(this.elements.endCol?.value, 10) || null,
             keywords: {
                 trigger: (this.elements.keyword1?.value || '').split(/[,，]/).map(k => k.trim()).filter(k => k),
                 exclude: (this.elements.keyword2?.value || '').split(/[,，]/).map(k => k.trim()).filter(k => k),
             },
             sumDirection: this.elements.sumDirection?.value || 'top',
+            tolerance: !isNaN(tolVal) && tolVal >= 0 ? tolVal : 1.0,
+            checkGrandTotal: !!this.elements.checkGrandTotal?.checked,
             selectedIndices: this.selectedIndices,
             selectedSigns: this.selectedSigns,
         };

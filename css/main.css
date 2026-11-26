@@ -433,6 +433,29 @@ a:hover {
   color: var(--text-secondary);
 }
 
+.smart-detect-bar.is-applied {
+  background: var(--success-light);
+}
+
+.logic-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 10px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  font-size: 13px;
+  color: var(--text-primary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.dropzone-actions {
+  margin-top: var(--spacing-lg);
+}
+
 /* === Main Content === */
 .main-content {
   flex: 1;

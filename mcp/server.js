@@ -26,12 +26,13 @@ const MODES = ['vertical_group', 'vertical_indent', 'horizontal_group', 'horizon
 /** 讀取資料來源為 2D 陣列 */
 function loadSheet({ file, tsv, sheet }) {
     if (tsv) {
-        // 與 paste-app.js 相同的解析：tab 分隔，數字（含千分位）轉 number
-        return tsv.replace(/\r/g, '').split('\n').filter((l) => l.length).map((line) =>
+        const lines = tsv.replace(/\r/g, '').split('\n');
+        while (lines.length > 0 && lines[lines.length - 1].trim() === '') lines.pop();
+        while (lines.length > 0 && lines[0].trim() === '') lines.shift();
+        return lines.map((line) =>
             line.split('\t').map((cell) => {
-                const trimmed = cell.trim();
-                const num = parseFloat(trimmed.replace(/,/g, ''));
-                return !isNaN(num) && /^[-\d.,()$%\s]+$/.test(trimmed) ? num : trimmed;
+                const parsed = Validator._parseNumber(cell);
+                return !isNaN(parsed) ? parsed : cell.replace(/\s+$/, '');
             })
         );
     }
@@ -98,6 +99,8 @@ server.tool(
         trigger_keywords: z.array(z.string()).optional().describe(`小計觸發關鍵字，預設 ${JSON.stringify(DEFAULT_TRIGGER)}`),
         exclude_keywords: z.array(z.string()).optional().describe(`排除關鍵字，預設 ${JSON.stringify(DEFAULT_EXCLUDE)}`),
         sum_direction: z.enum(['top', 'bottom']).optional().describe('縱向關鍵字分組的加總位置：top=關鍵字列在明細上方（預設）、bottom=在下方'),
+        tolerance: z.number().optional().describe('容許誤差，預設 1.0'),
+        check_grand_total: z.boolean().optional().describe('縱向關鍵字分組是否一併驗算合計/總計列（預設 false）'),
         max_errors: z.number().optional().describe('回傳錯誤上限，預設 50'),
     },
     async (args) => {
@@ -132,6 +135,8 @@ server.tool(
                 exclude: args.exclude_keywords || DEFAULT_EXCLUDE,
             },
             sumDirection: args.sum_direction || 'top',
+            tolerance: args.tolerance,
+            checkGrandTotal: args.check_grand_total || false,
         });
 
         const max = args.max_errors || 50;

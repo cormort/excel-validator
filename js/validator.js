@@ -6,6 +6,7 @@
 const Validator = {
     errors: new Map(),
     corrections: new Map(),
+    _tolerance: 1.0,
 
     /**
      * 執行驗算
@@ -27,7 +28,11 @@ const Validator = {
             selectedSigns,
             keywords,
             sumDirection,
+            tolerance,
+            checkGrandTotal = false,
         } = options;
+
+        this._tolerance = (typeof tolerance === 'number' && !isNaN(tolerance) && tolerance >= 0) ? tolerance : 1.0;
 
         const hRowIdx = headerRow - 1;
         const sColIdx = startCol - 1;
@@ -43,6 +48,7 @@ const Validator = {
                     triggerKeywords: keywords.trigger,
                     excludeKeywords: keywords.exclude,
                     sumDirection,
+                    checkGrandTotal,
                 });
                 break;
 
@@ -84,13 +90,15 @@ const Validator = {
      */
     _validateVerticalGroup(opts) {
         const { sheetData, hRowIdx, maxRow, sColIdx, maxCol, nameColIndex,
-            triggerKeywords, excludeKeywords, sumDirection } = opts;
+            triggerKeywords, excludeKeywords, sumDirection, checkGrandTotal = false } = opts;
 
         for (let c = sColIdx; c < maxCol; c++) {
             if (c === nameColIndex) continue;
 
             let tempSum = 0;
             let pendingCheck = null;
+            let groupSumTotal = 0;
+            let groupCount = 0;
 
             for (let r = hRowIdx + 1; r < maxRow; r++) {
                 const row = sheetData[r];
@@ -103,17 +111,42 @@ const Validator = {
                 const isTrigger = triggerKeywords.some(k => name.includes(k));
                 const isExclude = excludeKeywords.some(k => name.includes(k));
 
-                if (isExclude) continue;
+                if (isExclude) {
+                    if (sumDirection === 'top' && pendingCheck !== null) {
+                        this._checkValue(pendingCheck.row, c, tempSum, pendingCheck.target);
+                        groupSumTotal += pendingCheck.target;
+                        groupCount++;
+                        pendingCheck = null;
+                        tempSum = 0;
+                    }
+                    if (checkGrandTotal && isNum) {
+                        if (groupCount > 0) {
+                            this._checkValue(r, c, groupSumTotal, val);
+                        } else if (sumDirection === 'bottom' && tempSum !== 0) {
+                            this._checkValue(r, c, tempSum, val);
+                        }
+                        groupSumTotal = 0;
+                        groupCount = 0;
+                        tempSum = 0;
+                    }
+                    continue;
+                }
 
                 if (isTrigger) {
                     if (sumDirection === 'bottom') {
                         // 加總在下方：先累計，遇到關鍵字時驗算
-                        if (isNum) this._checkValue(r, c, tempSum, val);
+                        if (isNum) {
+                            this._checkValue(r, c, tempSum, val);
+                            groupSumTotal += val;
+                            groupCount++;
+                        }
                         tempSum = 0;
                     } else {
                         // 加總在上方：遇到關鍵字時記錄待驗算
                         if (pendingCheck !== null) {
                             this._checkValue(pendingCheck.row, c, tempSum, pendingCheck.target);
+                            groupSumTotal += pendingCheck.target;
+                            groupCount++;
                         }
                         tempSum = 0;
                         pendingCheck = isNum ? { row: r, target: val } : null;
@@ -262,19 +295,20 @@ const Validator = {
      * 檢查數值並記錄錯誤
      */
     _checkValue(row, col, calculated, actual) {
-        const tolerance = 1.0; // 容差
-        if (Math.abs(calculated - actual) > tolerance) {
-            const key = row * 10000 + col;
-            const diff = actual - calculated;
+        const tolerance = (typeof this._tolerance === 'number' && !isNaN(this._tolerance)) ? this._tolerance : 1.0;
+        if (Math.abs(calculated - actual) > tolerance + 1e-9) {
+            const key = this.getErrorKey(row, col);
+            const expected = Number(calculated.toFixed(10));
+            const diff = Number((actual - expected).toFixed(10));
             this.errors.set(key, {
                 row,
                 col,
-                expected: calculated,
+                expected,
                 actual,
                 diff,
-                message: `應為 ${calculated.toLocaleString()} (差 ${diff >= 0 ? '+' : ''}${diff.toLocaleString()})`,
+                message: `應為 ${expected.toLocaleString()} (差 ${diff >= 0 ? '+' : ''}${diff.toLocaleString()})`,
             });
-            this.corrections.set(key, calculated);
+            this.corrections.set(key, expected);
         }
     },
 
@@ -283,7 +317,7 @@ const Validator = {
      */
     getResults() {
         const errorList = Array.from(this.errors.values());
-        const totalDiff = errorList.reduce((sum, e) => sum + e.diff, 0);
+        const totalDiff = Number(errorList.reduce((sum, e) => sum + e.diff, 0).toFixed(10));
 
         return {
             errorCount: this.errors.size,
@@ -299,7 +333,7 @@ const Validator = {
      * 取得錯誤鍵值
      */
     getErrorKey(row, col) {
-        return row * 10000 + col;
+        return `${row}:${col}`;
     },
 
     /**
@@ -322,22 +356,26 @@ const Validator = {
      */
     _parseNumber(val) {
         if (val === null || val === undefined || val === '') return NaN;
-        if (typeof val === 'number') return isNaN(val) ? NaN : val;
+        if (typeof val === 'number') return Number.isFinite(val) ? val : NaN;
 
-        const str = val.toString().trim();
+        const str = String(val).trim();
         if (str === '') return NaN;
         if (/[a-zA-Z\u4e00-\u9fa5]/.test(str)) return NaN;
 
-        const validPattern = /^[-\d\.,，\(\)\$%\uFF05\s]+$/;
-        if (!validPattern.test(str)) return NaN;
+        const isPercent = /[%％]$/.test(str);
+        let cleanStr = str
+            .replace(/[%％]+$/g, '')
+            .replace(/[,，\$￥¥\s]/g, '');
 
-        let cleanStr = str.replace(/[,，\$\s]/g, '').replace(/[%％]/g, '');
         if (cleanStr.startsWith('(') && cleanStr.endsWith(')')) {
-            cleanStr = '-' + cleanStr.replace(/[\(\)]/g, '');
+            cleanStr = '-' + cleanStr.slice(1, -1);
         }
 
-        const num = parseFloat(cleanStr);
-        return isNaN(num) ? NaN : num;
+        if (!/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(cleanStr)) return NaN;
+
+        const num = Number(cleanStr);
+        if (!Number.isFinite(num)) return NaN;
+        return isPercent ? num / 100 : num;
     },
 
     /**

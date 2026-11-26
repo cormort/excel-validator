@@ -20,9 +20,33 @@ const UIController = {
    */
   init() {
     this._cacheElements();
+    this._restoreSavedConfig();
     this._bindEvents();
     this._initTheme();
     this._updateUIForMode(this.selectedMode);
+  },
+
+  _restoreSavedConfig() {
+    const saved = typeof GridShared !== "undefined" ? GridShared.loadSavedConfig() : null;
+    if (!saved) return;
+    if (saved.keyword1 !== undefined && this.elements.keyword1) this.elements.keyword1.value = saved.keyword1;
+    if (saved.keyword2 !== undefined && this.elements.keyword2) this.elements.keyword2.value = saved.keyword2;
+    if (saved.sumDirection && this.elements.sumDirection) this.elements.sumDirection.value = saved.sumDirection;
+    if (saved.tolerance !== undefined && this.elements.tolerance) this.elements.tolerance.value = saved.tolerance;
+    if (saved.checkGrandTotal !== undefined && this.elements.checkGrandTotal) {
+      this.elements.checkGrandTotal.checked = !!saved.checkGrandTotal;
+    }
+  },
+
+  _persistConfig() {
+    if (typeof GridShared === "undefined") return;
+    GridShared.saveConfig({
+      keyword1: this.elements.keyword1?.value ?? "",
+      keyword2: this.elements.keyword2?.value ?? "",
+      sumDirection: this.elements.sumDirection?.value ?? "top",
+      tolerance: this.elements.tolerance?.value ?? "1",
+      checkGrandTotal: !!this.elements.checkGrandTotal?.checked,
+    });
   },
 
   /**
@@ -40,7 +64,9 @@ const UIController = {
       btnLogicConfig: document.getElementById("btnLogicConfig"),
       btnValidate: document.getElementById("btnValidate"),
       btnDownload: document.getElementById("btnDownload"),
+      btnDownloadXlsx: document.getElementById("btnDownloadXlsx"),
       btnReset: document.getElementById("btnReset"),
+      btnLoadSample: document.getElementById("btnLoadSample"),
       themeToggle: document.getElementById("themeToggle"),
 
       // 配置面板
@@ -59,16 +85,21 @@ const UIController = {
       startCol: document.getElementById("startCol"),
       endCol: document.getElementById("endCol"),
 
-      // 關鍵字設定
+      // 關鍵字與進階邏輯設定
+      logicPreset: document.getElementById("logicPreset"),
       keyword1: document.getElementById("keyword1"),
       keyword2: document.getElementById("keyword2"),
       sumDirection: document.getElementById("sumDirection"),
       sumDirectionGroup: document.getElementById("sumDirectionGroup"),
+      tolerance: document.getElementById("tolerance"),
+      checkGrandTotal: document.getElementById("checkGrandTotal"),
+      checkGrandTotalGroup: document.getElementById("checkGrandTotalGroup"),
 
       // 智能偵測
       smartDetectPanel: document.getElementById("smartDetectPanel"),
       smartDetectResult: document.getElementById("smartDetectResult"),
       btnApplyRecommend: document.getElementById("btnApplyRecommend"),
+      btnDismissSmartDetect: document.getElementById("btnDismissSmartDetect"),
 
       // 上傳區
       dropzone: document.getElementById("dropzone"),
@@ -85,6 +116,8 @@ const UIController = {
       errorPanel: document.getElementById("errorPanel"),
       errorCount: document.getElementById("errorCount"),
       errorDiff: document.getElementById("errorDiff"),
+      errorList: document.getElementById("errorList"),
+      btnFilterErrors: document.getElementById("btnFilterErrors"),
       btnPrevError: document.getElementById("btnPrevError"),
       btnNextError: document.getElementById("btnNextError"),
 
@@ -163,9 +196,18 @@ const UIController = {
       if (typeof App !== "undefined") App.runValidation();
     });
 
-    // 下載報告
+    // 載入範例報表
+    this.elements.btnLoadSample?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (typeof App !== "undefined") App.loadSampleData();
+    });
+
+    // 下載報告 (HTML & Excel)
     this.elements.btnDownload?.addEventListener("click", () => {
       if (typeof App !== "undefined") App.downloadReport();
+    });
+    this.elements.btnDownloadXlsx?.addEventListener("click", () => {
+      if (typeof App !== "undefined") App.downloadExcel();
     });
 
     // 重置
@@ -173,12 +215,18 @@ const UIController = {
       if (typeof App !== "undefined") App.reset();
     });
 
-    // 錯誤導航
+    // 錯誤導航與篩選
     this.elements.btnPrevError?.addEventListener("click", () => {
       this.navigateError("prev");
     });
     this.elements.btnNextError?.addEventListener("click", () => {
       this.navigateError("next");
+    });
+    this.elements.btnFilterErrors?.addEventListener("click", () => {
+      if (typeof App !== "undefined") {
+        const active = App.toggleErrorFilter();
+        this.elements.btnFilterErrors?.classList.toggle("active", active);
+      }
     });
 
     // 工作表切換
@@ -186,19 +234,46 @@ const UIController = {
       if (typeof App !== "undefined") App.switchSheet(e.target.value);
     });
 
-    // 設定變更時重新渲染
+    // 範圍設定變更：清除舊錯誤並重繪，標題列變更時重跑智能偵測
     ["headerRow", "endRow", "startCol", "endCol"].forEach((id) => {
       document.getElementById(id)?.addEventListener("change", () => {
-        if (typeof App !== "undefined") App.renderGrid();
+        if (typeof Validator !== "undefined") Validator.reset();
+        this.currentErrorIndex = 0;
+        this.elements.errorPanel?.classList.add("hidden");
+        if (typeof App !== "undefined") {
+          App.onlyErrors = false;
+          this.elements.btnFilterErrors?.classList.remove("active");
+          App._setActionState({ canValidate: App.isLoaded, canDownload: false, success: false });
+          if (id === "headerRow" && App.isLoaded) App._runSmartDetection(false);
+          App.renderGrid();
+        }
       });
     });
 
-    // 套用推薦
+    // 預設範本與設定儲存
+    this.elements.logicPreset?.addEventListener("change", (e) => {
+      const preset = GridShared?.PRESETS?.[e.target.value];
+      if (!preset) return;
+      if (this.elements.keyword1) this.elements.keyword1.value = preset.keyword1;
+      if (this.elements.keyword2) this.elements.keyword2.value = preset.keyword2;
+      if (this.elements.sumDirection) this.elements.sumDirection.value = preset.sumDirection;
+      this._persistConfig();
+    });
+
+    ["keyword1", "keyword2", "sumDirection", "tolerance", "checkGrandTotal"].forEach((id) => {
+      document.getElementById(id)?.addEventListener("change", () => this._persistConfig());
+    });
+
+    // 套用與關閉智能推薦
     this.elements.btnApplyRecommend?.addEventListener("click", () => {
       if (this.recommendedMode) {
         this.selectMode(this.recommendedMode);
         this.elements.calcMode.value = this.recommendedMode;
+        this._autoSelectNameCol();
       }
+    });
+    this.elements.btnDismissSmartDetect?.addEventListener("click", () => {
+      this.elements.smartDetectPanel?.classList.add("hidden");
     });
   },
 
@@ -345,28 +420,27 @@ const UIController = {
     const isKeywordMode = ["vertical_group", "horizontal_group"].includes(mode);
     const isManualMode = ["horizontal", "vertical_row"].includes(mode);
 
-    // 顯示/隱藏邏輯配置按鈕
+    // 保持邏輯設定按鈕可見（容差設定適用所有模式），僅調整縱向專屬選項
     if (this.elements.btnLogicConfig) {
-      this.elements.btnLogicConfig.style.display = isKeywordMode ? "" : "none";
+      this.elements.btnLogicConfig.style.display = "";
     }
 
-    // 加總位置只在縱向關鍵字模式顯示
+    // 加總位置與總計驗算只在縱向關鍵字模式顯示
     if (this.elements.sumDirectionGroup) {
       this.elements.sumDirectionGroup.style.display =
         mode === "vertical_group" ? "" : "none";
     }
+    if (this.elements.checkGrandTotalGroup) {
+      this.elements.checkGrandTotalGroup.style.display =
+        mode === "vertical_group" ? "" : "none";
+    }
 
-    // 操作提示
+    // 操作提示：手動模式與縱向名稱欄模式皆顯示引導
+    const needsNameCol = ["vertical_group", "vertical_indent"].includes(mode);
+    const loaded = (typeof App !== "undefined" && App.isLoaded) || this.isFileLoaded;
     if (this.elements.logicHint) {
-      if (isManualMode && this.isFileLoaded) {
+      if ((isManualMode || needsNameCol) && loaded) {
         this.elements.logicHint.classList.remove("hidden");
-        const hintText =
-          mode === "horizontal"
-            ? "請點選欄位標題組合算式（最後點選的為結果欄）"
-            : "請點選列號組合算式（最後點選的為結果列）";
-        if (this.elements.logicHintText) {
-          this.elements.logicHintText.textContent = hintText;
-        }
       } else {
         this.elements.logicHint.classList.add("hidden");
       }
@@ -395,6 +469,19 @@ const UIController = {
     }
   },
 
+  _autoSelectNameCol() {
+    const col = this._recommendedTextCol;
+    if (
+      col !== undefined &&
+      col !== null &&
+      ["vertical_group", "vertical_indent"].includes(this.selectedMode) &&
+      this.selectedIndices.length === 0
+    ) {
+      this.selectedIndices = [col];
+      if (typeof App !== "undefined") App.updateSelectionVisuals();
+    }
+  },
+
   /**
    * 顯示智能偵測結果
    */
@@ -408,36 +495,50 @@ const UIController = {
     }
 
     this.recommendedMode = result.mode;
+    this._recommendedTextCol = result.analysis?.textCols?.[0] ?? null;
     const modeInfo = SmartDetect.getModeInfo(result.mode);
+    const reasonStr = result.reasons.join("、");
 
-    if (this.elements.smartDetectResult) {
-      this.elements.smartDetectResult.textContent = `${modeInfo.name} (${result.confidence}% 信心度) - ${result.reasons.join("、")}`;
+    panel.classList.remove("hidden", "is-applied");
+    if (this.elements.btnApplyRecommend) {
+      this.elements.btnApplyRecommend.classList.remove("hidden");
     }
 
-    panel.classList.remove("hidden");
+    if (this.elements.smartDetectResult) {
+      this.elements.smartDetectResult.textContent = `${modeInfo.name} (${result.confidence}% 信心度) - ${reasonStr}`;
+    }
 
-    // 如果信心度很高，自動套用（切換工作表時不自動套用，保留使用者已選模式）
+    // 高信心度自動套用，但保留精簡狀態列讓使用者知道原因
     if (autoApply && result.confidence >= 70) {
       this.selectMode(result.mode);
       this.elements.calcMode.value = result.mode;
+      this._autoSelectNameCol();
+      panel.classList.add("is-applied");
+      if (this.elements.btnApplyRecommend) {
+        this.elements.btnApplyRecommend.classList.add("hidden");
+      }
+      if (this.elements.smartDetectResult) {
+        this.elements.smartDetectResult.textContent = `已自動套用「${modeInfo.name}」（${reasonStr}）`;
+      }
       this.showToast("success", `智能推薦已套用：${modeInfo.name}`);
-      panel.classList.add("hidden");
     }
   },
 
   /**
    * 更新錯誤面板
    */
-  updateErrorPanel(results) {
+  updateErrorPanel(results, headers = []) {
     const panel = this.elements.errorPanel;
     if (!panel) return;
 
     if (!results.hasErrors) {
       panel.classList.add("hidden");
+      if (this.elements.errorList) this.elements.errorList.innerHTML = "";
       return;
     }
 
     panel.classList.remove("hidden");
+    this.elements.btnFilterErrors?.classList.remove("active");
 
     if (this.elements.errorCount) {
       this.elements.errorCount.textContent = results.errorCount;
@@ -447,6 +548,36 @@ const UIController = {
       const diff = results.totalDiff;
       const prefix = diff >= 0 ? "+" : "";
       this.elements.errorDiff.textContent = prefix + diff.toLocaleString();
+    }
+
+    if (this.elements.errorList) {
+      const list = this.elements.errorList;
+      list.innerHTML = "";
+      results.errorList.forEach((err, idx) => {
+        const item = document.createElement("button");
+        item.type = "button";
+        item.className = "error-list-item";
+        const colName = typeof ReportGenerator !== "undefined"
+          ? ReportGenerator._getCellName(err.row, err.col)
+          : `R${err.row + 1}C${err.col + 1}`;
+        const headerLabel = headers[err.col] ? ` (${headers[err.col]})` : "";
+
+        const loc = document.createElement("span");
+        loc.className = "error-list-loc";
+        loc.textContent = `${colName}${headerLabel}`;
+
+        const msg = document.createElement("span");
+        msg.className = "error-list-msg";
+        msg.textContent = err.message;
+
+        item.appendChild(loc);
+        item.appendChild(msg);
+        item.addEventListener("click", () => {
+          this.currentErrorIndex = idx;
+          this._scrollToCell(err.row, err.col);
+        });
+        list.appendChild(item);
+      });
     }
   },
 
@@ -507,7 +638,7 @@ const UIController = {
       this.selectedSigns.set(index, -1);
     }
 
-    if (typeof App !== "undefined") App.renderGrid();
+    if (typeof App !== "undefined") App.updateSelectionVisuals();
   },
 
   /**
@@ -516,7 +647,7 @@ const UIController = {
   clearSelection() {
     this.selectedIndices = [];
     this.selectedSigns.clear();
-    if (typeof App !== "undefined") App.renderGrid();
+    if (typeof App !== "undefined") App.updateSelectionVisuals();
   },
 
   /**
@@ -533,7 +664,7 @@ const UIController = {
       this.selectedIndices.push(to);
       this.selectedSigns.set(to, 1);
     }
-    if (typeof App !== "undefined") App.renderGrid();
+    if (typeof App !== "undefined") App.updateSelectionVisuals();
   },
 
   /**
@@ -547,22 +678,7 @@ const UIController = {
    * 顯示 Toast 通知
    */
   showToast(type, message, duration = 3000) {
-    const container = this.elements.toastContainer;
-    if (!container) return;
-
-    const toast = document.createElement("div");
-    toast.className = `toast toast-${type}`;
-    toast.innerHTML = `
-            <span class="toast-icon">${type === "success" ? "✅" : "❌"}</span>
-            <span class="toast-message">${message}</span>
-        `;
-
-    container.appendChild(toast);
-
-    setTimeout(() => {
-      toast.style.animation = "slideOut 0.3s ease forwards";
-      setTimeout(() => toast.remove(), 300);
-    }, duration);
+    GridShared.showToast(this.elements.toastContainer, type, message, duration);
   },
 
   /**
@@ -573,18 +689,21 @@ const UIController = {
     this.selectedSigns.clear();
     this.currentErrorIndex = 0;
     this.elements.errorPanel?.classList.add("hidden");
+    this.elements.btnFilterErrors?.classList.remove("active");
+    if (this.elements.errorList) this.elements.errorList.innerHTML = "";
   },
 
   /**
    * 取得設定值
    */
   getSettings() {
+    const tolVal = parseFloat(this.elements.tolerance?.value);
     return {
       mode: this.selectedMode,
-      headerRow: parseInt(this.elements.headerRow?.value) || 1,
-      endRow: parseInt(this.elements.endRow?.value) || null,
-      startCol: parseInt(this.elements.startCol?.value) || 1,
-      endCol: parseInt(this.elements.endCol?.value) || null,
+      headerRow: parseInt(this.elements.headerRow?.value, 10) || 1,
+      endRow: parseInt(this.elements.endRow?.value, 10) || null,
+      startCol: parseInt(this.elements.startCol?.value, 10) || 1,
+      endCol: parseInt(this.elements.endCol?.value, 10) || null,
       keywords: {
         trigger: (this.elements.keyword1?.value || "")
           .split(/[,，]/)
@@ -596,6 +715,8 @@ const UIController = {
           .filter((k) => k),
       },
       sumDirection: this.elements.sumDirection?.value || "top",
+      tolerance: !isNaN(tolVal) && tolVal >= 0 ? tolVal : 1.0,
+      checkGrandTotal: !!this.elements.checkGrandTotal?.checked,
       selectedIndices: this.selectedIndices,
       selectedSigns: this.selectedSigns,
     };

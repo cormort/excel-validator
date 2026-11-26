@@ -3,7 +3,34 @@
  * 產生 HTML 稽核報告
  */
 
+const _escReportHtml = (s) => {
+  if (typeof escHtml === 'function') return escHtml(s);
+  return String(s ?? '').replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  }[c]));
+};
+
 const ReportGenerator = {
+  _parseKey(key) {
+    if (typeof key === 'string' && key.includes(':')) {
+      const [r, c] = key.split(':').map(Number);
+      return { row: r, col: c };
+    }
+    const n = Number(key);
+    return { row: Math.floor(n / 10000), col: n % 10000 };
+  },
+
+  _getKey(row, col) {
+    if (typeof Validator !== 'undefined' && typeof Validator.getErrorKey === 'function') {
+      return Validator.getErrorKey(row, col);
+    }
+    return `${row}:${col}`;
+  },
+
   /**
    * 產生完整 HTML 報告
    * @param {Object} options - 報告選項
@@ -24,8 +51,7 @@ const ReportGenerator = {
     // 建立修正後的資料副本
     const correctedData = JSON.parse(JSON.stringify(sheetData));
     corrections.forEach((value, key) => {
-      const row = Math.floor(key / 10000);
-      const col = key % 10000;
+      const { row, col } = this._parseKey(key);
       if (correctedData[row]) correctedData[row][col] = value;
     });
 
@@ -211,7 +237,7 @@ const ReportGenerator = {
     <h2>🔵 差異分析</h2>
     <div class="section">
       <div class="section-body">
-        ${this._generateDiffTableHTML(sheetData, correctedData, headers, corrections, headerRowIndex, startColIndex, endRowIndex, endColIndex)}
+        ${this._generateDiffTableHTML(sheetData, correctedData, headers, corrections, errors, headerRowIndex, startColIndex, endRowIndex, endColIndex)}
       </div>
     </div>
     
@@ -230,7 +256,7 @@ const ReportGenerator = {
     let html = '<table><thead><tr><th>列</th>';
 
     for (let c = sCol; c <= eCol && c < headers.length; c++) {
-      html += `<th>${headers[c] || ''}</th>`;
+      html += `<th>${_escReportHtml(headers[c] || '')}</th>`;
     }
     html += '</tr></thead><tbody>';
 
@@ -241,15 +267,15 @@ const ReportGenerator = {
       html += `<tr><td>${r + 1}</td>`;
 
       for (let c = sCol; c <= eCol && c < (row.length || headers.length); c++) {
-        const key = r * 10000 + c;
+        const key = this._getKey(r, c);
         const val = row[c];
-        const display = typeof val === 'number' ? val.toLocaleString() : (val || '');
+        const display = typeof val === 'number' ? val.toLocaleString() : (val ?? '');
 
         let cls = '';
         if (type === 'original' && errors?.has(key)) cls = 'err';
         if (type === 'corrected' && corrections?.has(key)) cls = 'fixed';
 
-        html += `<td class="${cls}">${display}</td>`;
+        html += `<td class="${cls}">${_escReportHtml(display)}</td>`;
       }
       html += '</tr>';
     }
@@ -261,11 +287,11 @@ const ReportGenerator = {
   /**
    * 產生差異表格 HTML
    */
-  _generateDiffTableHTML(orig, fixed, headers, corrections, hRowIdx, sCol, eRow, eCol) {
+  _generateDiffTableHTML(orig, fixed, headers, corrections, errors, hRowIdx, sCol, eRow, eCol) {
     let html = '<table><thead><tr><th>列</th>';
 
     for (let c = sCol; c <= eCol && c < headers.length; c++) {
-      html += `<th>${headers[c] || ''}</th>`;
+      html += `<th>${_escReportHtml(headers[c] || '')}</th>`;
     }
     html += '</tr></thead><tbody>';
 
@@ -273,19 +299,26 @@ const ReportGenerator = {
       html += `<tr><td>${r + 1}</td>`;
 
       for (let c = sCol; c <= eCol; c++) {
-        const key = r * 10000 + c;
+        const key = this._getKey(r, c);
         let content = '-';
         let cls = '';
 
         if (corrections.has(key)) {
-          const v1 = parseFloat(orig[r]?.[c]) || 0;
-          const v2 = parseFloat(fixed[r]?.[c]) || 0;
-          const diff = v1 - v2;
-          content = diff.toLocaleString(undefined, { minimumFractionDigits: 2 });
+          const errObj = errors?.get(key);
+          let diff = errObj?.diff;
+          if (typeof diff !== 'number') {
+            const parseNum = typeof Validator !== 'undefined' && Validator._parseNumber
+              ? (v) => Validator._parseNumber(v)
+              : (v) => parseFloat(String(v).replace(/,/g, ''));
+            const v1 = parseNum(orig[r]?.[c]);
+            const v2 = parseNum(fixed[r]?.[c]);
+            diff = (isNaN(v1) ? 0 : v1) - (isNaN(v2) ? 0 : v2);
+          }
+          content = diff.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 });
           cls = 'diff';
         }
 
-        html += `<td class="${cls}">${content}</td>`;
+        html += `<td class="${cls}">${_escReportHtml(content)}</td>`;
       }
       html += '</tr>';
     }
@@ -315,7 +348,7 @@ const ReportGenerator = {
   },
 
   /**
-   * 下載報告
+   * 下載報告 (HTML)
    */
   download(options) {
     const html = this.generateHTML(options);
@@ -329,6 +362,64 @@ const ReportGenerator = {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+  },
+
+  /**
+   * 匯出修正後的 Excel (.xlsx)
+   */
+  downloadExcel(options) {
+    if (typeof XLSX === 'undefined') {
+      throw new Error('SheetJS (XLSX) 尚未載入');
+    }
+
+    const {
+      sheetData,
+      headers,
+      errors,
+      corrections,
+      headerRowIndex,
+      startColIndex,
+      endRowIndex,
+      endColIndex,
+    } = options;
+
+    const correctedData = JSON.parse(JSON.stringify(sheetData));
+    corrections.forEach((value, key) => {
+      const { row, col } = this._parseKey(key);
+      if (correctedData[row]) correctedData[row][col] = value;
+    });
+
+    const sliceRect = (rows) => {
+      const out = [];
+      for (let r = headerRowIndex; r <= endRowIndex && r < rows.length; r++) {
+        const row = rows[r] || [];
+        const sliced = [];
+        for (let c = startColIndex; c <= endColIndex; c++) {
+          sliced.push(row[c] ?? '');
+        }
+        out.push(sliced);
+      }
+      return out;
+    };
+
+    const summaryRows = [['儲存格', '列號', '欄名', '原始值', '應為', '差異']];
+    errors.forEach((e) => {
+      summaryRows.push([
+        this._getCellName(e.row, e.col),
+        e.row + 1,
+        headers[e.col] || `Col ${e.col + 1}`,
+        e.actual,
+        e.expected,
+        e.diff,
+      ]);
+    });
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(summaryRows), '錯誤摘要');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sliceRect(correctedData)), '建議修正');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sliceRect(sheetData)), '原始資料');
+
+    XLSX.writeFile(wb, `驗算修正_${new Date().toISOString().slice(0, 10)}.xlsx`);
   },
 };
 

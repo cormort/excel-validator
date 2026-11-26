@@ -404,6 +404,131 @@
     flex: 1;
 }
 
+.error-filter-row {
+    margin: var(--spacing-sm) 0;
+}
+
+.btn-filter-errors {
+    width: 100%;
+    height: 32px;
+}
+
+.btn-filter-errors.active {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: #fff;
+}
+
+.error-list-scroll {
+    max-height: 180px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: var(--spacing-sm);
+    padding-right: 2px;
+}
+
+.error-list-item {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    width: 100%;
+    padding: 6px 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    text-align: left;
+    cursor: pointer;
+    font-size: 12px;
+    transition: border-color var(--transition-fast), background var(--transition-fast);
+}
+
+.error-list-item:hover {
+    border-color: var(--primary);
+    background: var(--primary-light);
+}
+
+.error-list-loc {
+    font-weight: 700;
+    color: var(--primary);
+}
+
+.error-list-msg {
+    color: var(--error);
+    font-size: 11px;
+}
+
+.logic-checkbox {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 40px;
+    font-size: 13px;
+    color: var(--text-primary);
+    cursor: pointer;
+    user-select: none;
+}
+
+.dropzone-actions {
+    margin-top: var(--spacing-md);
+}
+
+.btn-filter-errors {
+    font-size: 11px;
+    padding: 4px 8px;
+    height: auto;
+}
+
+.btn-filter-errors.active {
+    background: var(--error);
+    border-color: var(--error);
+    color: #fff;
+}
+
+.error-list-scroll {
+    max-height: 180px;
+    overflow-y: auto;
+    margin-top: var(--spacing-sm);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.error-list-item {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    width: 100%;
+    padding: 6px 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.error-list-item:hover {
+    border-color: var(--primary);
+    background: var(--primary-light);
+}
+
+.error-list-loc {
+    font-weight: 700;
+    color: var(--primary);
+}
+
+.error-list-msg {
+    color: var(--text-secondary);
+    font-size: 11px;
+}
+
 /* === Toast 通知 === */
 .toast {
     position: fixed;

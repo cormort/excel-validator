@@ -145,33 +145,13 @@ const ExcelParser = {
      * @returns {number} 數值或 NaN
      */
     parseNumber(val) {
-        if (val === null || val === undefined || val === '') return NaN;
-
-        // 已是數字
-        if (typeof val === 'number') return isNaN(val) ? NaN : val;
-
-        const str = val.toString().trim();
-        if (str === '') return NaN;
-
-        // 排除含中英文字母的儲存格
-        if (/[a-zA-Z\u4e00-\u9fa5]/.test(str)) return NaN;
-
-        // 白名單檢查
-        const validPattern = /^[-\d\.,，\(\)\$%\uFF05\s]+$/;
-        if (!validPattern.test(str)) return NaN;
-
-        // 清理並轉換
-        let cleanStr = str
-            .replace(/[,，\$\s]/g, '')
-            .replace(/[%％]/g, '');
-
-        // 處理會計負數格式 (123) -> -123
-        if (cleanStr.startsWith('(') && cleanStr.endsWith(')')) {
-            cleanStr = '-' + cleanStr.replace(/[\(\)]/g, '');
+        if (typeof Validator !== 'undefined' && typeof Validator._parseNumber === 'function') {
+            return Validator._parseNumber(val);
         }
-
-        const num = parseFloat(cleanStr);
-        return isNaN(num) ? NaN : num;
+        if (val === null || val === undefined || val === '') return NaN;
+        if (typeof val === 'number') return Number.isFinite(val) ? val : NaN;
+        const num = Number(String(val).trim().replace(/[,，\$￥¥\s]/g, ''));
+        return Number.isFinite(num) ? num : NaN;
     },
 
     /**
