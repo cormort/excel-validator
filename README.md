@@ -46,7 +46,8 @@ excel-validator-main/
 │   ├── excel-parser.js    # Excel 解析模組
 │   ├── validator.js       # 驗算邏輯模組
 │   ├── smart-detect.js    # 智能偵測模組
-│   ├── ui-controller.js   # UI 控制模組
+│   ├── grid-shared.js     # 表格共用工具與範例資料
+│   ├── workspace.js       # 檔案／貼上工作區 UI
 │   └── report.js          # 報告產生模組
 ├── README.md
 └── LICENSE

@@ -514,7 +514,7 @@ class Workspace {
       const result = await ExcelParser.parseFile(file);
       if (result.success) {
         this._updateSheetSelector(result.sheetNames, result.currentSheet);
-        this._loadDataArray(ExcelParser.getData(), { autoApplySample: false });
+        this._loadDataArray(ExcelParser.getData(), { autoApply: false });
         this.showToast('success', `成功載入：${file.name}`);
       }
     } catch (err) {
