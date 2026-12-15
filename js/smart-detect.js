@@ -236,6 +236,9 @@ const SmartDetect = {
    * 輔助函數：判斷是否為數值字串
    */
   _isNumericString(val) {
+    if (typeof Validator !== 'undefined' && typeof Validator._parseNumber === 'function') {
+      return !isNaN(Validator._parseNumber(val));
+    }
     if (typeof val !== 'string') return false;
     const cleaned = val.replace(/[,，$%\s]/g, '');
     return !isNaN(parseFloat(cleaned)) && isFinite(cleaned);

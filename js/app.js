@@ -1,385 +1,160 @@
 /**
- * SumCheck - 應用程式入口 (Flat Toolbar Version)
- * 整合所有模組並管理應用程式狀態
+ * SumCheck - 應用程式入口
+ * 管理主題、分頁切換、共用模式說明視窗與工作區實例
  */
 
-const App = {
-    isLoaded: false,
-    currentMode: 'vertical_group',
-    onlyErrors: false,
+const SumCheck = {
+  workspaces: {},
+  activeTab: 'file-page',
+  _modeHelpTarget: null,
 
-    /**
-     * 初始化應用程式
-     */
-    init() {
-        console.log('✓ SumCheck v2.2 (Flat Toolbar)');
+  init() {
+    this._initTheme();
 
-        UIController.init();
+    const toastContainer = document.getElementById('toastContainer');
+    const fileRoot = document.getElementById('file-page');
+    const pasteRoot = document.getElementById('paste-page');
 
-        const container = document.getElementById('gridContainer');
-        if (container) this._bindGridEvents(container);
+    if (fileRoot) {
+      this.workspaces['file-page'] = new Workspace({
+        root: fileRoot,
+        type: 'file',
+        toastContainer,
+        onOpenModeHelp: (ws) => this.openModeHelp(ws),
+      });
+    }
 
-        ['btnClearLogic', 'btnClearLogicToolbar'].forEach((id) => {
-            document.getElementById(id)?.addEventListener('click', () => {
-                UIController.clearSelection();
-            });
+    if (pasteRoot) {
+      this.workspaces['paste-page'] = new Workspace({
+        root: pasteRoot,
+        type: 'paste',
+        toastContainer,
+        onOpenModeHelp: (ws) => this.openModeHelp(ws),
+      });
+    }
+
+    this._bindTabs();
+    this._bindModeHelpModal();
+    this._bindShortcuts();
+  },
+
+  getActiveWorkspace() {
+    return this.workspaces[this.activeTab] || null;
+  },
+
+  _initTheme() {
+    const saved = localStorage.getItem('theme') || 'light';
+    document.documentElement.setAttribute('data-theme', saved);
+
+    const toggle = document.getElementById('themeToggle');
+    if (toggle) {
+      toggle.setAttribute('aria-pressed', String(saved === 'dark'));
+      toggle.addEventListener('click', () => {
+        const current = document.documentElement.getAttribute('data-theme');
+        const next = current === 'dark' ? 'light' : 'dark';
+        document.documentElement.setAttribute('data-theme', next);
+        localStorage.setItem('theme', next);
+        toggle.setAttribute('aria-pressed', String(next === 'dark'));
+      });
+    }
+  },
+
+  _bindTabs() {
+    const tabBtns = document.querySelectorAll('.tab-btn');
+    const tabPages = document.querySelectorAll('.tab-page');
+
+    tabBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const targetId = btn.dataset.tab;
+        if (!targetId) return;
+
+        this.activeTab = targetId;
+        tabBtns.forEach((b) => {
+          const isActive = b === btn;
+          b.classList.toggle('active', isActive);
+          b.setAttribute('aria-selected', String(isActive));
         });
 
-        this.setMode('vertical_group');
-        console.log('✅ 應用程式初始化完成');
-    },
-
-    /**
-     * 載入 Excel 檔案
-     */
-    async loadFile(file) {
-        const result = await ExcelParser.parseFile(file);
-
-        if (result.success) {
-            this.isLoaded = true;
-            this.onlyErrors = false;
-            Validator.reset();
-            UIController.reset();
-            this._setActionState({ canValidate: true, canDownload: false, success: false });
-
-            UIController.updateSheetSelector(result.sheetNames, result.currentSheet);
-
-            const range = ExcelParser.detectDataRange();
-            if (range) {
-                document.getElementById('headerRow').value = range.headerRow;
-                document.getElementById('endRow').value = range.endRow;
-                document.getElementById('startCol').value = range.startCol;
-                document.getElementById('endCol').value = range.endCol;
-            }
-
-            Store.setState({ sheetData: ExcelParser.getData() });
-            this._runSmartDetection();
-            this.renderGrid();
-        }
-
-        return result;
-    },
-
-    /**
-     * 載入內建範例報表
-     */
-    loadSampleData() {
-        const sample = GridShared.SAMPLE_DATA.map((row) => [...row]);
-        ExcelParser.workbook = { SheetNames: ['範例預算表'], Sheets: {} };
-        ExcelParser.currentSheet = '範例預算表';
-        ExcelParser.sheetData = sample;
-
-        this.isLoaded = true;
-        this.onlyErrors = false;
-        Validator.reset();
-        UIController.reset();
-        UIController.isFileLoaded = true;
-        UIController._updateUIForMode(this.currentMode);
-        this._setActionState({ canValidate: true, canDownload: false, success: false });
-
-        UIController.updateSheetSelector(['範例預算表'], '範例預算表');
-        const range = ExcelParser.detectDataRange();
-        if (range) {
-            document.getElementById('headerRow').value = range.headerRow;
-            document.getElementById('endRow').value = range.endRow;
-            document.getElementById('startCol').value = range.startCol;
-            document.getElementById('endCol').value = range.endCol;
-        }
-
-        Store.setState({ sheetData: sample });
-        this._runSmartDetection(true);
-        this.renderGrid();
-
-        UIController.elements.dropzone?.classList.add('hidden');
-        UIController.elements.gridContainer?.classList.remove('hidden');
-        UIController.showToast('success', '已載入範例預算表（含 3 處錯誤與 1 處文字型數字）');
-    },
-
-    /**
-     * 切換工作表
-     */
-    switchSheet(sheetName) {
-        ExcelParser.loadSheet(sheetName);
-        const range = ExcelParser.detectDataRange();
-        this.onlyErrors = false;
-        Validator.reset();
-        UIController.reset();
-        this._setActionState({ canValidate: true, canDownload: false, success: false });
-
-        if (range) {
-            document.getElementById('headerRow').value = range.headerRow;
-            document.getElementById('endRow').value = range.endRow;
-            document.getElementById('startCol').value = range.startCol;
-            document.getElementById('endCol').value = range.endCol;
-        }
-
-        Store.setState({ sheetData: ExcelParser.getData() });
-        this._runSmartDetection(false);
-        this.renderGrid();
-    },
-
-    /**
-     * 執行智能偵測
-     */
-    _runSmartDetection(autoApply = true) {
-        const data = ExcelParser.getData();
-        const headerRow = parseInt(document.getElementById('headerRow')?.value, 10) || 1;
-        const result = SmartDetect.analyze(data, headerRow - 1);
-        UIController.showSmartDetection(result, autoApply);
-    },
-
-    /**
-     * 設定驗算模式
-     */
-    setMode(mode) {
-        this.currentMode = mode;
-        UIController.selectedMode = mode;
-
-        if (mode === 'vertical_group' || mode === 'vertical_indent') {
-            if (UIController.selectedIndices.length > 1) {
-                UIController.selectedIndices = [UIController.selectedIndices[0]];
-            }
-        }
-
-        this.renderGrid();
-    },
-
-    /**
-     * 切換「僅顯示錯誤列」
-     */
-    toggleErrorFilter() {
-        this.onlyErrors = !this.onlyErrors;
-        this.renderGrid();
-        return this.onlyErrors;
-    },
-
-    /**
-     * 渲染表格
-     */
-    renderGrid() {
-        const container = document.getElementById('gridContainer');
-        if (!container) return;
-
-        const data = ExcelParser.getData();
-        const settings = UIController.getSettings();
-        const hRowIdx = settings.headerRow - 1;
-        const headers = data?.[hRowIdx] || [];
-
-        GridShared.renderDataGrid({
-            container,
-            data,
-            settings,
-            mode: this.currentMode,
-            selectedIndices: UIController.selectedIndices,
-            selectedSigns: UIController.selectedSigns,
-            validator: Validator,
-            onlyErrors: this.onlyErrors,
-            emptyIcon: '📂',
-            emptyText: '請先載入 Excel 檔案',
+        tabPages.forEach((page) => {
+          page.classList.toggle('hidden', page.id !== targetId);
         });
 
-        this._updateFormulaHint(headers);
-    },
+        const ws = this.workspaces[targetId];
+        ws?.syncConfigFromStorage();
 
-    /**
-     * 僅更新欄/列選取狀態（不重繪整張表格）
-     */
-    updateSelectionVisuals() {
-        const container = document.getElementById('gridContainer');
-        const data = ExcelParser.getData();
-        if (!container || !data || data.length === 0) return;
-
-        const ok = GridShared.updateGridSelection({
-            container,
-            mode: this.currentMode,
-            selectedIndices: UIController.selectedIndices,
-            selectedSigns: UIController.selectedSigns,
-        });
-        if (!ok) {
-            this.renderGrid();
-            return;
+        if (targetId === 'paste-page' && ws && !ws.isLoaded) {
+          ws.el.pasteInput?.focus();
         }
-        const hRowIdx = (UIController.getSettings().headerRow || 1) - 1;
-        this._updateFormulaHint(data[hRowIdx] || []);
-    },
+      });
+    });
+  },
 
-    /**
-     * 即時算式預覽／操作提示
-     */
-    _updateFormulaHint(headers) {
-        GridShared.updateFormulaHint({
-            el: document.getElementById('logicHintText'),
-            mode: this.currentMode,
-            headers,
-            selectedIndices: UIController.selectedIndices,
-            selectedSigns: UIController.selectedSigns,
-        });
-    },
+  _bindModeHelpModal() {
+    const backdrop = document.getElementById('modeHelpBackdrop');
+    const panel = document.getElementById('modeHelpPanel');
+    const closeBtn = document.getElementById('btnCloseModeHelp');
 
-    /**
-     * 綁定表格事件
-     */
-    _bindGridEvents(container) {
-        container.addEventListener('click', (e) => {
-            const el = e.target.closest('[data-action]');
-            if (!el) return;
+    closeBtn?.addEventListener('click', () => this.closeModeHelp());
+    backdrop?.addEventListener('click', (e) => {
+      if (e.target === backdrop) this.closeModeHelp();
+    });
 
-            const action = el.dataset.action;
-            const col = parseInt(el.dataset.col, 10);
-            const row = parseInt(el.dataset.row, 10);
-
-            if (action === 'toggle') {
-                const idx = !isNaN(col) ? col : row;
-
-                if (this.currentMode === 'vertical_group' || this.currentMode === 'vertical_indent') {
-                    UIController.selectedIndices = [idx];
-                    this.updateSelectionVisuals();
-                } else if (e.shiftKey && UIController.selectedIndices.length > 0) {
-                    UIController.selectRange(UIController.selectedIndices[UIController.selectedIndices.length - 1], idx);
-                } else {
-                    UIController.toggleSelection(idx);
-                }
-            }
-        });
-    },
-
-    /**
-     * 執行驗算
-     */
-    runValidation() {
-        const data = ExcelParser.getData();
-        if (!data || data.length === 0) {
-            UIController.showToast('error', '請先載入 Excel 檔案');
-            return;
+    panel?.querySelectorAll('.mode-card').forEach((card) => {
+      card.addEventListener('click', () => {
+        const mode = card.dataset.mode;
+        const target = this._modeHelpTarget || this.getActiveWorkspace();
+        if (mode && target) {
+          target.setMode(mode, { syncSelect: true });
+          this.closeModeHelp();
+          const title = card.querySelector('.mode-card-title')?.textContent || mode;
+          target.showToast('success', `已切換至：${title}`);
         }
+      });
+    });
+  },
 
-        const settings = UIController.getSettings();
+  openModeHelp(workspace) {
+    this._modeHelpTarget = workspace;
+    const backdrop = document.getElementById('modeHelpBackdrop');
+    const panel = document.getElementById('modeHelpPanel');
+    if (!backdrop || !panel) return;
 
-        if (['vertical_group', 'vertical_indent'].includes(this.currentMode)) {
-            if (UIController.selectedIndices.length !== 1) {
-                UIController.showToast('error', '請先點選名稱欄標題');
-                return;
-            }
+    panel.querySelectorAll('.mode-card').forEach((card) => {
+      card.classList.toggle('selected', card.dataset.mode === workspace.currentMode);
+    });
+    backdrop.classList.remove('hidden');
+  },
+
+  closeModeHelp() {
+    document.getElementById('modeHelpBackdrop')?.classList.add('hidden');
+    this._modeHelpTarget = null;
+  },
+
+  _bindShortcuts() {
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        const backdrop = document.getElementById('modeHelpBackdrop');
+        if (backdrop && !backdrop.classList.contains('hidden')) {
+          this.closeModeHelp();
         }
+        return;
+      }
 
-        if (['horizontal', 'vertical_row'].includes(this.currentMode)) {
-            if (UIController.selectedIndices.length < 2) {
-                UIController.showToast('error', '請至少選取 2 個欄位/列');
-                return;
-            }
+      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+        const ws = this.getActiveWorkspace();
+        if (ws && ws.isLoaded) {
+          e.preventDefault();
+          ws.runValidation();
         }
-
-        UIController.showLoading(true);
-
-        setTimeout(() => {
-            try {
-                const results = Validator.validate({
-                    mode: this.currentMode,
-                    sheetData: data,
-                    headerRow: settings.headerRow,
-                    endRow: settings.endRow,
-                    startCol: settings.startCol,
-                    endCol: settings.endCol,
-                    selectedIndices: UIController.selectedIndices,
-                    selectedSigns: UIController.selectedSigns,
-                    keywords: settings.keywords,
-                    sumDirection: settings.sumDirection,
-                    tolerance: settings.tolerance,
-                    checkGrandTotal: settings.checkGrandTotal,
-                });
-
-                this.onlyErrors = false;
-                this.renderGrid();
-                UIController.updateErrorPanel(results, data[settings.headerRow - 1] || []);
-                this._setActionState({ canValidate: true, canDownload: results.hasErrors, success: !results.hasErrors });
-
-                if (results.hasErrors) {
-                    UIController.showToast('error', `發現 ${results.errorCount} 個錯誤`);
-                } else {
-                    UIController.showToast('success', '✅ 驗算成功！無錯誤');
-                }
-            } catch (err) {
-                UIController.showToast('error', '驗算失敗：' + err.message);
-            } finally {
-                UIController.showLoading(false);
-            }
-        }, 50);
-    },
-
-    /**
-     * 產生報告選項
-     */
-    _buildReportOptions() {
-        const data = ExcelParser.getData();
-        const settings = UIController.getSettings();
-        const hRowIdx = settings.headerRow - 1;
-        return {
-            sheetData: data,
-            headers: data[hRowIdx] || [],
-            errors: Validator.errors,
-            corrections: Validator.corrections,
-            headerRowIndex: hRowIdx,
-            startColIndex: settings.startCol - 1,
-            endRowIndex: (settings.endRow || data.length) - 1,
-            endColIndex: (settings.endCol || data[hRowIdx]?.length || 0) - 1,
-        };
-    },
-
-    /**
-     * 下載報告 (HTML)
-     */
-    downloadReport() {
-        if (Validator.errors.size === 0) {
-            UIController.showToast('error', '無錯誤可匯出');
-            return;
-        }
-        ReportGenerator.download(this._buildReportOptions());
-        UIController.showToast('success', 'HTML 報告已下載');
-    },
-
-    /**
-     * 下載修正後的 Excel (.xlsx)
-     */
-    downloadExcel() {
-        if (Validator.errors.size === 0) {
-            UIController.showToast('error', '無錯誤可匯出');
-            return;
-        }
-        ReportGenerator.downloadExcel(this._buildReportOptions());
-        UIController.showToast('success', 'Excel 修正檔已下載');
-    },
-
-    /**
-     * 重置應用程式狀態
-     */
-    reset() {
-        this.onlyErrors = false;
-        Validator.reset();
-        UIController.reset();
-        this._setActionState({ canValidate: this.isLoaded, canDownload: false, success: false });
-        this.renderGrid();
-        UIController.showToast('success', '已重置');
-    },
-
-    /**
-     * 更新執行按鈕與成功橫幅狀態
-     */
-    _setActionState({ canValidate, canDownload, success }) {
-        const btnValidate = document.getElementById('btnValidate');
-        const btnDownload = document.getElementById('btnDownload');
-        const btnDownloadXlsx = document.getElementById('btnDownloadXlsx');
-        const banner = document.getElementById('successBanner');
-        if (btnValidate) btnValidate.disabled = !canValidate;
-        if (btnDownload) btnDownload.disabled = !canDownload;
-        if (btnDownloadXlsx) btnDownloadXlsx.disabled = !canDownload;
-        banner?.classList.toggle('hidden', !success);
-    },
+      }
+    });
+  },
 };
 
 document.addEventListener('DOMContentLoaded', () => {
-    App.init();
+  SumCheck.init();
 });
 
-if (typeof module !== 'undefined' && module.exports) {
-    module.exports = App;
+if (typeof window !== 'undefined') {
+  window.SumCheck = SumCheck;
 }

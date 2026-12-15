@@ -25,6 +25,9 @@ const MODES = ['vertical_group', 'vertical_indent', 'horizontal_group', 'horizon
 
 /** 讀取資料來源為 2D 陣列 */
 function loadSheet({ file, tsv, sheet }) {
+    if (!file && !tsv) {
+        throw new Error('請提供 file（Excel 檔案路徑）或 tsv（表格字串）');
+    }
     if (tsv) {
         const lines = tsv.replace(/\r/g, '').split('\n');
         while (lines.length > 0 && lines[lines.length - 1].trim() === '') lines.pop();
@@ -155,6 +158,7 @@ server.tool(
                     ...(detected ? { autoDetected: true, confidence: detected.confidence } : {}),
                     errorCount: results.errorCount,
                     totalDiff: results.totalDiff,
+                    absTotalDiff: results.absTotalDiff,
                     truncated: results.errorCount > max,
                     errors,
                 }),

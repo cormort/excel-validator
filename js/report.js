@@ -49,14 +49,16 @@ const ReportGenerator = {
     } = options;
 
     // 建立修正後的資料副本
-    const correctedData = JSON.parse(JSON.stringify(sheetData));
+    const correctedData = sheetData.map((r) => (Array.isArray(r) ? [...r] : []));
     corrections.forEach((value, key) => {
       const { row, col } = this._parseKey(key);
       if (correctedData[row]) correctedData[row][col] = value;
     });
 
     const errorList = Array.from(errors.values());
-    const totalDiff = errorList.reduce((sum, e) => sum + e.diff, 0);
+    const totalDiff = Number(errorList.reduce((sum, e) => sum + e.diff, 0).toFixed(10));
+    const absTotalDiff = Number(errorList.reduce((sum, e) => sum + Math.abs(e.diff), 0).toFixed(10));
+    const hasMixedSigns = Math.abs(totalDiff) !== absTotalDiff;
 
     return `
 <!DOCTYPE html>
@@ -193,10 +195,11 @@ const ReportGenerator = {
         <div class="stat-value error">${errorList.length}</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">差異總額</div>
+        <div class="stat-label">${hasMixedSigns ? '絕對差異總額' : '差異總額'}</div>
         <div class="stat-value ${totalDiff >= 0 ? 'error' : 'success'}">
-          ${totalDiff >= 0 ? '+' : ''}${totalDiff.toLocaleString()}
+          ${hasMixedSigns ? absTotalDiff.toLocaleString() : `${totalDiff >= 0 ? '+' : ''}${totalDiff.toLocaleString()}`}
         </div>
+        ${hasMixedSigns ? `<div class="stat-label" style="margin-top:4px;">淨差額：${totalDiff >= 0 ? '+' : ''}${totalDiff.toLocaleString()}</div>` : ''}
       </div>
       <div class="stat-card">
         <div class="stat-label">產生時間</div>
@@ -361,7 +364,7 @@ const ReportGenerator = {
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   },
 
   /**
@@ -383,7 +386,7 @@ const ReportGenerator = {
       endColIndex,
     } = options;
 
-    const correctedData = JSON.parse(JSON.stringify(sheetData));
+    const correctedData = sheetData.map((r) => (Array.isArray(r) ? [...r] : []));
     corrections.forEach((value, key) => {
       const { row, col } = this._parseKey(key);
       if (correctedData[row]) correctedData[row][col] = value;

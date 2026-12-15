@@ -1,6 +1,5 @@
 /**
- * SumCheck - 共用表格渲染與工具模組
- * 供檔案模式 (App) 與貼上模式 (PasteApp) 共用，避免雙份邏輯分歧
+ * SumCheck - 共用表格渲染、算式列與資料解析工具
  */
 
 function escHtml(s) {
@@ -52,9 +51,6 @@ const GridShared = {
 
   escHtml,
 
-  /**
-   * 讀取已儲存的邏輯與容差設定
-   */
   loadSavedConfig() {
     try {
       const raw = localStorage.getItem(this.STORAGE_KEY);
@@ -64,9 +60,6 @@ const GridShared = {
     }
   },
 
-  /**
-   * 儲存邏輯與容差設定至 localStorage
-   */
   saveConfig(cfg) {
     try {
       localStorage.setItem(this.STORAGE_KEY, JSON.stringify(cfg));
@@ -76,17 +69,70 @@ const GridShared = {
   },
 
   /**
-   * 安全顯示 Toast 通知（不使用 innerHTML 拼接外部訊息）
+   * 解析剪貼簿 TSV 文字為 2D 陣列
+   * 保留中間空白列以維持列號對齊，並保留前導空白供縮排模式辨識
    */
-  showToast(container, type, message, duration = 3000) {
+  parseClipboardText(text) {
+    if (!text || !text.trim()) return null;
+
+    const lines = text.split(/\r\n|\n|\r/);
+    while (lines.length > 0 && lines[lines.length - 1].trim() === '') {
+      lines.pop();
+    }
+    while (lines.length > 0 && lines[0].trim() === '') {
+      lines.shift();
+    }
+    if (lines.length === 0) return null;
+
+    return lines.map((line) =>
+      line.split('\t').map((cell) => {
+        const parsed = Validator._parseNumber(cell);
+        if (!isNaN(parsed)) return parsed;
+        return cell.replace(/\s+$/, '');
+      })
+    );
+  },
+
+  /**
+   * 自動偵測二維陣列的資料範圍
+   */
+  detectDataRange(data) {
+    if (!data || !data.length) return null;
+
+    let headerRow = 1;
+    const endRow = data.length;
+    let endCol = 0;
+
+    data.forEach((row) => {
+      if (row?.length > endCol) endCol = row.length;
+    });
+
+    for (let r = 0; r < Math.min(10, data.length); r++) {
+      const row = data[r];
+      if (!row) continue;
+      const nonEmpty = row.filter((c) => c !== null && c !== undefined && c !== '').length;
+      if (nonEmpty >= 3) {
+        headerRow = r + 1;
+        break;
+      }
+    }
+
+    return { headerRow, endRow, startCol: 1, endCol };
+  },
+
+  /**
+   * 安全顯示 Toast 通知（支援多則堆疊與點擊關閉）
+   */
+  showToast(container, type, message, duration = 3200) {
     if (!container) return;
 
     const toast = document.createElement('div');
     toast.className = `toast toast-${type}`;
+    toast.setAttribute('role', 'status');
 
     const icon = document.createElement('span');
     icon.className = 'toast-icon';
-    icon.textContent = type === 'success' ? '✅' : '❌';
+    icon.textContent = type === 'success' ? '✅' : type === 'info' ? 'ℹ️' : '❌';
 
     const msg = document.createElement('span');
     msg.className = 'toast-message';
@@ -96,22 +142,65 @@ const GridShared = {
     toast.appendChild(msg);
     container.appendChild(toast);
 
-    setTimeout(() => {
-      toast.style.animation = 'slideOut 0.3s ease forwards';
-      setTimeout(() => toast.remove(), 300);
-    }, duration);
+    let removed = false;
+    const dismiss = () => {
+      if (removed) return;
+      removed = true;
+      toast.classList.add('toast-leaving');
+      setTimeout(() => toast.remove(), 260);
+    };
+
+    toast.addEventListener('click', dismiss);
+    setTimeout(dismiss, duration);
   },
 
   /**
-   * 計算選取角色的底色樣式
+   * 取得選取角色的 CSS class（避免 inline style 與 !important 衝突）
    */
-  _roleBg(idx, selectedIndices, selectedSigns) {
+  _roleClass(idx, mode, selectedIndices, selectedSigns) {
     const pos = selectedIndices.indexOf(idx);
     if (pos === -1) return '';
+    if (mode === 'vertical_group' || mode === 'vertical_indent') {
+      return 'sel-key';
+    }
     const isTarget = pos === selectedIndices.length - 1 && selectedIndices.length > 1;
-    if (isTarget) return 'background: var(--success-light);';
+    if (isTarget) return 'sel-target';
     const isPlus = (selectedSigns.get(idx) || 1) === 1;
-    return `background: var(${isPlus ? '--info-light' : '--error-light'});`;
+    return isPlus ? 'sel-input' : 'sel-minus';
+  },
+
+  _badgeHtml(idx, mode, selectedIndices, selectedSigns) {
+    if (mode === 'horizontal' || mode === 'vertical_row') {
+      const pos = selectedIndices.indexOf(idx);
+      const isTarget = pos === selectedIndices.length - 1 && selectedIndices.length > 1;
+      if (isTarget) {
+        return '<span class="logic-tag tag-target">=</span>';
+      }
+      const isPlus = (selectedSigns.get(idx) || 1) === 1;
+      return `<span class="logic-tag ${isPlus ? 'tag-input' : 'tag-minus'}">${isPlus ? '+' : '−'}</span>`;
+    }
+    return '<span class="logic-tag tag-key">鍵</span>';
+  },
+
+  _makeBadgeEl(idx, mode, selectedIndices, selectedSigns) {
+    const span = document.createElement('span');
+    span.className = 'logic-tag';
+    if (mode === 'horizontal' || mode === 'vertical_row') {
+      const pos = selectedIndices.indexOf(idx);
+      const isTarget = pos === selectedIndices.length - 1 && selectedIndices.length > 1;
+      if (isTarget) {
+        span.classList.add('tag-target');
+        span.textContent = '=';
+      } else {
+        const isPlus = (selectedSigns.get(idx) || 1) === 1;
+        span.classList.add(isPlus ? 'tag-input' : 'tag-minus');
+        span.textContent = isPlus ? '+' : '−';
+      }
+    } else {
+      span.classList.add('tag-key');
+      span.textContent = '鍵';
+    }
+    return span;
   },
 
   /**
@@ -157,35 +246,23 @@ const GridShared = {
     let html = '<table class="data-grid"><thead><tr class="sticky-header">';
     html += '<th class="row-header">列</th>';
 
+    const isColClickable = ['horizontal', 'vertical_group', 'vertical_indent'].includes(mode);
+
     for (let c = sColIdx; c < maxCol; c++) {
       const h = headers[c];
       const isSelected = mode !== 'vertical_row' && selectedIndices.includes(c);
-      const isClickable = ['horizontal', 'vertical_group', 'vertical_indent'].includes(mode);
-
-      let badge = '';
-      let thStyle = '';
-      let className = isClickable ? 'clickable' : '';
+      const classes = [];
+      if (isColClickable) classes.push('clickable');
       if (isSelected) {
-        className += ' selected';
-        if (mode === 'horizontal') {
-          const pos = selectedIndices.indexOf(c);
-          const isTarget = pos === selectedIndices.length - 1 && selectedIndices.length > 1;
-          thStyle = this._roleBg(c, selectedIndices, selectedSigns) + ' font-weight: 700;';
-          if (isTarget) {
-            badge = '<span class="logic-tag" style="background:var(--badge-target)">=</span>';
-          } else {
-            const isPlus = (selectedSigns.get(c) || 1) === 1;
-            badge = `<span class="logic-tag" style="background:${isPlus ? 'var(--badge-input)' : 'var(--badge-minus)'}">${isPlus ? '+' : '-'}</span>`;
-          }
-        } else {
-          badge = '<span class="logic-tag" style="background:#f59e0b">鍵</span>';
-        }
+        classes.push('selected', this._roleClass(c, mode, selectedIndices, selectedSigns));
       }
-
-      const clickHandler = isClickable ? `data-col="${c}" data-action="toggle"` : '';
-      html += `<th class="${className}" style="${thStyle}" ${clickHandler}>${badge}${escHtml(h || 'Col ' + (c + 1))}</th>`;
+      const badge = isSelected ? this._badgeHtml(c, mode, selectedIndices, selectedSigns) : '';
+      const clickAttr = isColClickable ? `data-col="${c}" data-action="toggle"` : '';
+      html += `<th class="${classes.join(' ')}" ${clickAttr}>${badge}<span class="th-label">${escHtml(h || 'Col ' + (c + 1))}</span></th>`;
     }
     html += '</tr></thead><tbody>';
+
+    const isRowClickable = mode === 'vertical_row';
 
     for (let r = hRowIdx + 1; r < maxRow; r++) {
       const isRowSelected = mode === 'vertical_row' && selectedIndices.includes(r);
@@ -194,26 +271,16 @@ const GridShared = {
       }
 
       const row = data[r] || [];
-      const isRowClickable = mode === 'vertical_row';
-
+      const rowClasses = ['row-header'];
+      if (isRowClickable) rowClasses.push('clickable');
       let rowBadge = '';
-      let rowClass = 'row-header' + (isRowClickable ? ' clickable' : '');
-
       if (isRowSelected) {
-        rowClass += ' selected';
-        const pos = selectedIndices.indexOf(r);
-        const isTarget = pos === selectedIndices.length - 1 && selectedIndices.length > 1;
-        if (isTarget) {
-          rowBadge = '<span class="logic-tag" style="background:var(--badge-target)">=</span>';
-        } else {
-          const isPlus = (selectedSigns.get(r) || 1) === 1;
-          rowBadge = `<span class="logic-tag" style="background:${isPlus ? 'var(--badge-input)' : 'var(--badge-minus)'}">${isPlus ? '+' : '-'}</span>`;
-        }
+        rowClasses.push('selected', this._roleClass(r, mode, selectedIndices, selectedSigns));
+        rowBadge = this._badgeHtml(r, mode, selectedIndices, selectedSigns);
       }
 
-      const rowClickHandler = isRowClickable ? `data-row="${r}" data-action="toggle"` : '';
-      const rowStyle = isRowSelected ? this._roleBg(r, selectedIndices, selectedSigns) + ' font-weight: 700;' : '';
-      html += `<tr><td class="${rowClass}" style="${rowStyle}" ${rowClickHandler}>${r + 1} ${rowBadge}</td>`;
+      const rowClickAttr = isRowClickable ? `data-row="${r}" data-action="toggle"` : '';
+      html += `<tr><td class="${rowClasses.join(' ')}" ${rowClickAttr}>${r + 1}${rowBadge ? ' ' + rowBadge : ''}</td>`;
 
       for (let c = sColIdx; c < maxCol; c++) {
         const val = row[c];
@@ -222,22 +289,20 @@ const GridShared = {
         const errorMsg = validator ? validator.getErrorMessage(r, c) : null;
         const isTextNumber = typeof val === 'string' && !isNaN(Validator._parseNumber(val));
 
-        let cellClass = '';
-        let style = '';
-
+        const cellClasses = [];
         if (hasError) {
-          cellClass = 'err-cell';
+          cellClasses.push('err-cell');
         } else if (mode === 'horizontal' && selectedIndices.includes(c)) {
-          style = this._roleBg(c, selectedIndices, selectedSigns);
+          cellClasses.push(this._roleClass(c, mode, selectedIndices, selectedSigns));
         } else if (mode === 'vertical_row' && isRowSelected) {
-          style = this._roleBg(r, selectedIndices, selectedSigns);
-        } else if (isRowSelected || (mode !== 'vertical_row' && selectedIndices.includes(c))) {
-          style = 'background: var(--primary-light);';
+          cellClasses.push(this._roleClass(r, mode, selectedIndices, selectedSigns));
+        } else if (mode !== 'vertical_row' && selectedIndices.includes(c)) {
+          cellClasses.push('sel-key');
         }
 
-        if (isTextNumber) cellClass += ' text-num-cell';
+        if (isTextNumber) cellClasses.push('text-num-cell');
         const title = isTextNumber ? ' title="文字型數字：Excel 的 SUM 不會加總這格"' : '';
-        html += `<td class="${cellClass.trim()}" style="${style}" data-row="${r}" data-col="${c}"${title}>`;
+        html += `<td class="${cellClasses.join(' ')}" data-row="${r}" data-col="${c}"${title}>`;
         html += escHtml(display);
         if (isTextNumber) html += '<span class="text-num-tag">文字型數字</span>';
         if (errorMsg) html += `<span class="err-msg">${escHtml(errorMsg)}</span>`;
@@ -257,54 +322,18 @@ const GridShared = {
     const table = container?.querySelector('table.data-grid');
     if (!table) return false;
 
-    const makeBadge = (idx) => {
-      const span = document.createElement('span');
-      span.className = 'logic-tag';
-      if (mode === 'horizontal' || mode === 'vertical_row') {
-        const pos = selectedIndices.indexOf(idx);
-        const isTarget = pos === selectedIndices.length - 1 && selectedIndices.length > 1;
-        if (isTarget) {
-          span.style.background = 'var(--badge-target)';
-          span.textContent = '=';
-        } else {
-          const isPlus = (selectedSigns.get(idx) || 1) === 1;
-          span.style.background = isPlus ? 'var(--badge-input)' : 'var(--badge-minus)';
-          span.textContent = isPlus ? '+' : '-';
-        }
-      } else {
-        span.style.background = '#f59e0b';
-        span.textContent = '鍵';
-      }
-      return span;
-    };
-
-    const getRoleBgColor = (idx) => {
-      const pos = selectedIndices.indexOf(idx);
-      if (pos === -1) return '';
-      const isTarget = pos === selectedIndices.length - 1 && selectedIndices.length > 1;
-      if (isTarget) return 'var(--success-light)';
-      const isPlus = (selectedSigns.get(idx) || 1) === 1;
-      return `var(${isPlus ? '--info-light' : '--error-light'})`;
-    };
+    const ROLE_CLASSES = ['sel-input', 'sel-minus', 'sel-target', 'sel-key'];
 
     // 更新標題欄
     table.querySelectorAll('thead th[data-col]').forEach((th) => {
       const c = parseInt(th.dataset.col, 10);
       th.querySelector('.logic-tag')?.remove();
+      th.classList.remove('selected', ...ROLE_CLASSES);
+
       const isSelected = mode !== 'vertical_row' && selectedIndices.includes(c);
-      th.classList.toggle('selected', isSelected);
       if (isSelected) {
-        th.prepend(makeBadge(c));
-        if (mode === 'horizontal') {
-          th.style.background = getRoleBgColor(c);
-          th.style.fontWeight = '700';
-        } else {
-          th.style.background = '';
-          th.style.fontWeight = '';
-        }
-      } else {
-        th.style.background = '';
-        th.style.fontWeight = '';
+        th.classList.add('selected', this._roleClass(c, mode, selectedIndices, selectedSigns));
+        th.prepend(this._makeBadgeEl(c, mode, selectedIndices, selectedSigns));
       }
     });
 
@@ -312,35 +341,29 @@ const GridShared = {
     table.querySelectorAll('tbody td.row-header').forEach((td) => {
       const r = parseInt(td.dataset.row, 10);
       td.querySelector('.logic-tag')?.remove();
+      td.classList.remove('selected', ...ROLE_CLASSES);
+
       const isSelected = mode === 'vertical_row' && selectedIndices.includes(r);
-      td.classList.toggle('selected', isSelected);
       if (isSelected && !isNaN(r)) {
+        td.classList.add('selected', this._roleClass(r, mode, selectedIndices, selectedSigns));
         td.appendChild(document.createTextNode(' '));
-        td.appendChild(makeBadge(r));
-        td.style.background = getRoleBgColor(r);
-        td.style.fontWeight = '700';
-      } else {
-        td.style.background = '';
-        td.style.fontWeight = '';
+        td.appendChild(this._makeBadgeEl(r, mode, selectedIndices, selectedSigns));
       }
     });
 
     // 更新資料儲存格底色（不覆蓋 err-cell）
     table.querySelectorAll('tbody td[data-row][data-col]').forEach((td) => {
-      if (td.classList.contains('err-cell')) {
-        td.style.background = '';
-        return;
-      }
+      td.classList.remove(...ROLE_CLASSES);
+      if (td.classList.contains('err-cell')) return;
+
       const r = parseInt(td.dataset.row, 10);
       const c = parseInt(td.dataset.col, 10);
       if (mode === 'horizontal' && selectedIndices.includes(c)) {
-        td.style.background = getRoleBgColor(c);
+        td.classList.add(this._roleClass(c, mode, selectedIndices, selectedSigns));
       } else if (mode === 'vertical_row' && selectedIndices.includes(r)) {
-        td.style.background = getRoleBgColor(r);
+        td.classList.add(this._roleClass(r, mode, selectedIndices, selectedSigns));
       } else if (mode !== 'vertical_row' && selectedIndices.includes(c)) {
-        td.style.background = 'var(--primary-light)';
-      } else {
-        td.style.background = '';
+        td.classList.add('sel-key');
       }
     });
 
@@ -348,43 +371,107 @@ const GridShared = {
   },
 
   /**
-   * 更新操作提示／即時算式預覽
+   * 渲染位於表格上方的引導／互動式算式條
    */
-  updateFormulaHint({ el, mode, headers, selectedIndices, selectedSigns }) {
-    if (!el) return;
+  renderFormulaBar({
+    contentEl,
+    mode,
+    headers,
+    selectedIndices,
+    selectedSigns,
+    onToggleSign,
+    onRemoveIndex,
+  }) {
+    if (!contentEl) return;
+    contentEl.innerHTML = '';
+
+    const appendText = (text, cls = 'formula-text') => {
+      const span = document.createElement('span');
+      span.className = cls;
+      span.textContent = text;
+      contentEl.appendChild(span);
+    };
+
+    if (mode === 'horizontal_group') {
+      appendText('系統將依標題列關鍵字自動橫向分組加總，可直接點「執行驗算」');
+      return;
+    }
 
     if (mode === 'vertical_group' || mode === 'vertical_indent') {
       if (selectedIndices.length === 0) {
-        el.textContent = '請點選代表項目名稱的欄位標題（例如：項目、科目）';
+        appendText('請點選代表項目名稱的欄位標題（例如：項目、科目）');
       } else {
         const idx = selectedIndices[0];
         const colName = headers[idx] || `第 ${idx + 1} 欄`;
-        el.textContent = `已選名稱欄：「${colName}」，可直接點擊「執行驗算」（或點其他欄切換）`;
+        appendText('名稱欄：');
+        const chip = document.createElement('span');
+        chip.className = 'formula-chip chip-key';
+        chip.textContent = `鍵 ${colName}`;
+        contentEl.appendChild(chip);
+        appendText('（點其他欄標題可切換，或直接執行驗算）', 'formula-subhint');
       }
       return;
     }
 
-    if (!['horizontal', 'vertical_row'].includes(mode)) return;
-
+    // 手動模式（horizontal / vertical_row）：互動式算式 Chips
     const unitName = mode === 'horizontal' ? '欄' : '列';
     const labelOf = (idx) =>
-      mode === 'horizontal'
-        ? (headers[idx] || `第 ${idx + 1} 欄`)
-        : `第 ${idx + 1} 列`;
+      mode === 'horizontal' ? (headers[idx] || `第 ${idx + 1} 欄`) : `第 ${idx + 1} 列`;
 
     if (selectedIndices.length === 0) {
-      el.textContent = `請點選${unitName === '欄' ? '欄位標題' : '列號'}組合算式（最後點選的為結果${unitName}）`;
-    } else if (selectedIndices.length === 1) {
-      el.textContent = `已選「${labelOf(selectedIndices[0])}」，請繼續點選其他${unitName}（最後點選的為結果${unitName}；再次點擊可切換 +/− 或取消）`;
+      appendText(`請點選${unitName === '欄' ? '欄位標題' : '列號'}建立算式（支援 Shift+點擊連選，最後一個為結果${unitName}）`);
+      return;
+    }
+
+    appendText('算式：', 'formula-label');
+
+    selectedIndices.forEach((idx, pos) => {
+      const isTarget = pos === selectedIndices.length - 1 && selectedIndices.length > 1;
+      const sign = (selectedSigns.get(idx) || 1) === 1 ? '+' : '−';
+
+      if (isTarget) {
+        appendText('=', 'formula-op');
+      } else if (pos > 0) {
+        // 運算符號由 chip 本身呈現，避免重複
+      }
+
+      const chip = document.createElement('span');
+      chip.className = `formula-chip ${isTarget ? 'chip-target' : sign === '+' ? 'chip-input' : 'chip-minus'}`;
+
+      if (!isTarget) {
+        const signBtn = document.createElement('button');
+        signBtn.type = 'button';
+        signBtn.className = 'chip-sign-btn';
+        signBtn.textContent = sign;
+        signBtn.title = '點擊切換 ＋／−';
+        signBtn.addEventListener('click', () => onToggleSign?.(idx));
+        chip.appendChild(signBtn);
+      } else {
+        const eqSpan = document.createElement('span');
+        eqSpan.className = 'chip-eq-badge';
+        eqSpan.textContent = '結果';
+        chip.appendChild(eqSpan);
+      }
+
+      const labelSpan = document.createElement('span');
+      labelSpan.textContent = labelOf(idx);
+      chip.appendChild(labelSpan);
+
+      const removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'chip-remove-btn';
+      removeBtn.textContent = '×';
+      removeBtn.title = '移除此項';
+      removeBtn.addEventListener('click', () => onRemoveIndex?.(idx));
+      chip.appendChild(removeBtn);
+
+      contentEl.appendChild(chip);
+    });
+
+    if (selectedIndices.length === 1) {
+      appendText(`請再點選至少 1 個${unitName}作為結果`, 'formula-subhint');
     } else {
-      const target = selectedIndices[selectedIndices.length - 1];
-      const formula = selectedIndices.slice(0, -1)
-        .map((idx, i) => {
-          const sign = (selectedSigns.get(idx) || 1) === 1 ? '+' : '−';
-          return i === 0 && sign === '+' ? labelOf(idx) : `${sign} ${labelOf(idx)}`;
-        })
-        .join(' ');
-      el.textContent = `算式：${formula} = ${labelOf(target)}（再次點擊可切換 +/− 或取消）`;
+      appendText('（點 ＋／− 可直接切換加減）', 'formula-subhint');
     }
   },
 };
