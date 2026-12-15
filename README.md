@@ -4,7 +4,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 
-🎬 操作示範影片：[demo.mp4](demo.mp4)（約 2 分 40 秒）
+🎬 操作示範影片：[videos/intro.mp4](videos/intro.mp4)（約 2 分 40 秒）
 
 ## ✨ 功能特色
 
@@ -58,7 +58,8 @@ excel-validator-main/
 │   ├── grid-shared.js     # 表格共用工具與範例資料
 │   ├── workspace.js       # 檔案／貼上工作區 UI
 │   └── report.js          # 報告產生模組
-├── demo.mp4               # 操作示範影片
+├── videos/
+│   └── intro.mp4          # 操作示範影片
 ├── README.md
 └── LICENSE
 ```
