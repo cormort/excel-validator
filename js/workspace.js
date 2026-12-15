@@ -163,20 +163,21 @@ class Workspace {
             <input type="number" class="input input-narrow" data-ref="endRow" placeholder="自動" min="1" />
           </div>
           <div class="input-group">
-            <label class="input-label">起始欄</label>
-            <input type="number" class="input input-narrow" data-ref="startCol" value="1" min="1" />
+            <label class="input-label">起始欄 (如 A)</label>
+            <input type="text" class="input input-narrow" data-ref="startCol" value="A" autocapitalize="characters" spellcheck="false" />
           </div>
           <div class="input-group">
             <label class="input-label">結束欄 (自動=空)</label>
-            <input type="number" class="input input-narrow" data-ref="endCol" placeholder="自動" min="1" />
+            <input type="text" class="input input-narrow" data-ref="endCol" placeholder="自動" autocapitalize="characters" spellcheck="false" />
           </div>
         </div>
+        <div class="range-error hidden" data-ref="rangeError" role="alert"></div>
       </div>
 
       <!-- 配置面板：邏輯設定 -->
       <div class="config-panel hidden" data-ref="logicConfigPanel">
         <div class="config-row">
-          <div class="input-group">
+          <div class="input-group" data-ref="presetGroup">
             <label class="input-label">報表範本</label>
             <select class="select" data-ref="logicPreset">
               <option value="">自訂</option>
@@ -185,11 +186,11 @@ class Workspace {
               <option value="general">一般報表（Subtotal/Total）</option>
             </select>
           </div>
-          <div class="input-group input-group-grow">
+          <div class="input-group input-group-grow" data-ref="keyword1Group">
             <label class="input-label">關鍵字 1 (觸發結算)</label>
             <input type="text" class="input" data-ref="keyword1" value="主管, 小計, 核定" placeholder="以逗號分隔" />
           </div>
-          <div class="input-group input-group-grow">
+          <div class="input-group input-group-grow" data-ref="keyword2Group">
             <label class="input-label">關鍵字 2 (排除忽略)</label>
             <input type="text" class="input" data-ref="keyword2" value="合計, 總計" placeholder="以逗號分隔" />
           </div>
@@ -324,8 +325,7 @@ class Workspace {
    * 從 localStorage 同步邏輯與容差設定（切換分頁時也會呼叫）
    */
   syncConfigFromStorage() {
-    const saved = GridShared.loadSavedConfig();
-    if (!saved) return;
+    const saved = GridShared.loadSavedConfig() || {};
     if (saved.keyword1 !== undefined && this.el.keyword1) this.el.keyword1.value = saved.keyword1;
     if (saved.keyword2 !== undefined && this.el.keyword2) this.el.keyword2.value = saved.keyword2;
     if (saved.sumDirection && this.el.sumDirection) this.el.sumDirection.value = saved.sumDirection;
@@ -333,6 +333,29 @@ class Workspace {
     if (saved.checkGrandTotal !== undefined && this.el.checkGrandTotal) {
       this.el.checkGrandTotal.checked = !!saved.checkGrandTotal;
     }
+    this._syncPresetLabel();
+  }
+
+  /**
+   * 邏輯設定改了：舊的驗算結果已不對應，清掉並重繪
+   */
+  _onLogicChanged() {
+    if (!this.isLoaded) return;
+    this._clearValidationState();
+    this.renderGrid();
+  }
+
+  /**
+   * 報表範本下拉跟著目前關鍵字走：符合某範本就顯示它，否則顯示「自訂」
+   */
+  _syncPresetLabel() {
+    if (!this.el.logicPreset) return;
+    const norm = (v) => (v || '').split(/[,，]/).map((k) => k.trim()).filter(Boolean).join(',');
+    const match = Object.entries(GridShared.PRESETS).find(([, p]) =>
+      norm(p.keyword1) === norm(this.el.keyword1?.value) &&
+      norm(p.keyword2) === norm(this.el.keyword2?.value) &&
+      p.sumDirection === this.el.sumDirection?.value);
+    this.el.logicPreset.value = match ? match[0] : '';
   }
 
   _persistConfig() {
@@ -431,6 +454,10 @@ class Workspace {
     // 範圍設定變更
     ['headerRow', 'endRow', 'startCol', 'endCol'].forEach((ref) => {
       this.el[ref]?.addEventListener('change', () => {
+        if (ref === 'startCol' || ref === 'endCol') {
+          const n = GridShared.parseCol(this.el[ref].value);
+          if (n > 0) this.el[ref].value = GridShared.colLetter(n); // 「3」→「C」
+        }
         this._clearValidationState();
         if (ref === 'headerRow' && this.isLoaded) {
           this._runSmartDetection(false);
@@ -447,10 +474,15 @@ class Workspace {
       if (this.el.keyword2) this.el.keyword2.value = preset.keyword2;
       if (this.el.sumDirection) this.el.sumDirection.value = preset.sumDirection;
       this._persistConfig();
+      this._onLogicChanged();
     });
 
     ['keyword1', 'keyword2', 'sumDirection', 'tolerance', 'checkGrandTotal'].forEach((ref) => {
-      this.el[ref]?.addEventListener('change', () => this._persistConfig());
+      this.el[ref]?.addEventListener('change', () => {
+        this._persistConfig();
+        this._syncPresetLabel();
+        this._onLogicChanged();
+      });
     });
 
     // 智能推薦：套用／關閉
@@ -565,6 +597,7 @@ class Workspace {
       if (this.el.keyword1) this.el.keyword1.value = s.keyword1;
       if (this.el.keyword2) this.el.keyword2.value = s.keyword2;
       if (s.sumDirection && this.el.sumDirection) this.el.sumDirection.value = s.sumDirection;
+      this._syncPresetLabel();
     }
 
     this._loadDataArray(sample, { autoApply: false });
@@ -592,9 +625,10 @@ class Workspace {
     if (range) {
       if (this.el.headerRow) this.el.headerRow.value = range.headerRow;
       if (this.el.endRow) this.el.endRow.value = range.endRow;
-      if (this.el.startCol) this.el.startCol.value = range.startCol;
-      if (this.el.endCol) this.el.endCol.value = range.endCol;
+      if (this.el.startCol) this.el.startCol.value = GridShared.colLetter(range.startCol);
+      if (this.el.endCol) this.el.endCol.value = GridShared.colLetter(range.endCol);
     }
+    this._checkRange();
 
     // 切換顯示表格
     if (this.type === 'file') {
@@ -740,6 +774,11 @@ class Workspace {
   }
 
   _updateUIForMode(mode) {
+    // 關鍵字與範本只在兩種「關鍵字分組」模式有作用
+    const usesKeywords = ['vertical_group', 'horizontal_group'].includes(mode);
+    ['presetGroup', 'keyword1Group', 'keyword2Group'].forEach((ref) => {
+      if (this.el[ref]) this.el[ref].style.display = usesKeywords ? '' : 'none';
+    });
     if (this.el.sumDirectionGroup) {
       this.el.sumDirectionGroup.style.display = mode === 'vertical_group' ? '' : 'none';
     }
@@ -757,8 +796,8 @@ class Workspace {
       mode: this.currentMode,
       headerRow: parseInt(this.el.headerRow?.value, 10) || 1,
       endRow: parseInt(this.el.endRow?.value, 10) || null,
-      startCol: parseInt(this.el.startCol?.value, 10) || 1,
-      endCol: parseInt(this.el.endCol?.value, 10) || null,
+      startCol: GridShared.parseCol(this.el.startCol?.value) || 1,
+      endCol: GridShared.parseCol(this.el.endCol?.value) || null,
       keywords: {
         trigger: (this.el.keyword1?.value || '')
           .split(/[,，]/)
@@ -885,6 +924,13 @@ class Workspace {
   runValidation() {
     if (!this.isLoaded || !this.sheetData.length) {
       this.showToast('error', this.type === 'file' ? '請先載入 Excel 檔案' : '請先貼上資料');
+      return;
+    }
+
+    const rangeMsg = this._checkRange();
+    if (rangeMsg) {
+      this.showToast('error', `範圍設定有誤：${rangeMsg}`);
+      this.el.rangeConfigPanel?.classList.remove('hidden');
       return;
     }
 
@@ -1166,7 +1212,40 @@ class Workspace {
     if (main) main.style.paddingBottom = '';
     this.el.btnFilterErrors?.classList.remove('active');
     if (this.el.errorList) this.el.errorList.innerHTML = '';
+    this._checkRange();
     this._setActionState({ canValidate: this.isLoaded, canDownload: false, success: false });
+  }
+
+  /**
+   * 檢查範圍設定，有問題就顯示在範圍面板並回傳訊息（無問題回傳 null）
+   */
+  _checkRange() {
+    const msg = this._rangeProblem();
+    if (this.el.rangeError) {
+      this.el.rangeError.textContent = msg ? `⚠ ${msg}` : '';
+      this.el.rangeError.classList.toggle('hidden', !msg);
+    }
+    return msg;
+  }
+
+  _rangeProblem() {
+    if (!this.isLoaded || !this.sheetData.length) return null;
+    const rows = this.sheetData.length;
+    const cols = this.sheetData.reduce((m, r) => Math.max(m, r?.length || 0), 0);
+    const header = parseInt(this.el.headerRow?.value, 10);
+    const endRow = parseInt(this.el.endRow?.value, 10);
+    const startCol = GridShared.parseCol(this.el.startCol?.value);
+    const endCol = GridShared.parseCol(this.el.endCol?.value);
+    const L = (n) => GridShared.colLetter(n);
+
+    if (!(header >= 1)) return '標題列號請填 1 以上的數字';
+    if (header >= rows) return `標題列號 ${header} 之後沒有資料（共 ${rows} 列）`;
+    if (endRow && endRow <= header) return `結束列號 ${endRow} 必須大於標題列號 ${header}`;
+    if (Number.isNaN(startCol)) return '起始欄請填欄名（如 A）或欄號（如 1）';
+    if (Number.isNaN(endCol)) return '結束欄請填欄名（如 E）或欄號，留空為自動';
+    if ((startCol || 1) > cols) return `起始欄 ${L(startCol)} 超出資料範圍（最後一欄是 ${L(cols)}）`;
+    if (endCol && endCol < (startCol || 1)) return `結束欄 ${L(endCol)} 在起始欄 ${L(startCol || 1)} 之前`;
+    return null;
   }
 
   _setActionState({ canValidate, canDownload, success }) {

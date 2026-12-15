@@ -121,6 +121,22 @@ const GridShared = {
 
   escHtml,
 
+  /** 欄號（1 起算）→ 欄名：1→A、27→AA */
+  colLetter(n) {
+    let s = '';
+    for (; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
+    return s;
+  },
+
+  /** 欄名或欄號 → 欄號（1 起算）；空白回 null，看不懂回 NaN */
+  parseCol(v) {
+    const t = String(v ?? '').trim().toUpperCase();
+    if (!t) return null;
+    if (/^\d+$/.test(t)) return parseInt(t, 10) || NaN;
+    if (/^[A-Z]{1,3}$/.test(t)) return [...t].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
+    return NaN;
+  },
+
   loadSavedConfig() {
     try {
       const raw = localStorage.getItem(this.STORAGE_KEY);
@@ -313,13 +329,22 @@ const GridShared = {
     }
     const filterActive = onlyErrors && errorRowSet.size > 0;
 
+    // 範圍外的列／欄也畫出來但淡化，讓使用者看得到哪些沒被驗算
+    const totalCols = data.reduce((m, r) => Math.max(m, r?.length || 0), maxCol);
+    const inCols = (c) => c >= sColIdx && c < maxCol;
+    const outCell = (content) => `<td class="out-of-range" title="範圍外（不驗算）">${content}</td>`;
+
     let html = '<table class="data-grid"><thead><tr class="sticky-header">';
     html += '<th class="row-header">列</th>';
 
     const isColClickable = ['horizontal', 'vertical_group', 'vertical_indent'].includes(mode);
 
-    for (let c = sColIdx; c < maxCol; c++) {
+    for (let c = 0; c < totalCols; c++) {
       const h = headers[c];
+      if (!inCols(c)) {
+        html += `<th class="out-of-range" title="範圍外（不驗算）"><span class="th-label">${escHtml(h || 'Col ' + (c + 1))}</span></th>`;
+        continue;
+      }
       const isSelected = mode !== 'vertical_row' && selectedIndices.includes(c);
       const classes = [];
       if (isColClickable) classes.push('clickable');
@@ -334,7 +359,16 @@ const GridShared = {
 
     const isRowClickable = mode === 'vertical_row';
 
-    for (let r = hRowIdx + 1; r < maxRow; r++) {
+    for (let r = 0; r < data.length; r++) {
+      if (r === hRowIdx) continue;
+      if (r < hRowIdx || r >= maxRow) {
+        if (filterActive) continue;
+        const outRow = data[r] || [];
+        html += `<tr class="out-of-range-row"><td class="row-header out-of-range">${r + 1}</td>`;
+        for (let c = 0; c < totalCols; c++) html += outCell(escHtml(ExcelParser.formatNumber(outRow[c])));
+        html += '</tr>';
+        continue;
+      }
       const isRowSelected = mode === 'vertical_row' && selectedIndices.includes(r);
       if (filterActive && !errorRowSet.has(r) && !isRowSelected) {
         continue;
@@ -352,7 +386,11 @@ const GridShared = {
       const rowClickAttr = isRowClickable ? `data-row="${r}" data-action="toggle"` : '';
       html += `<tr><td class="${rowClasses.join(' ')}" ${rowClickAttr}>${r + 1}${rowBadge ? ' ' + rowBadge : ''}</td>`;
 
-      for (let c = sColIdx; c < maxCol; c++) {
+      for (let c = 0; c < totalCols; c++) {
+        if (!inCols(c)) {
+          html += outCell(escHtml(ExcelParser.formatNumber(row[c])));
+          continue;
+        }
         const val = row[c];
         const display = ExcelParser.formatNumber(val);
         const hasError = validator ? validator.hasError(r, c) : false;

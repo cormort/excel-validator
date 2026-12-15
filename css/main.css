@@ -176,6 +176,21 @@ body {
   border-top: 6px solid var(--primary);
 }
 
+/* 範圍設定錯誤提示 */
+.range-error {
+  margin-left: var(--spacing-md);
+  color: var(--error);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* 表格中範圍外的列／欄：淡化、不可點 */
+.data-grid .out-of-range {
+  opacity: 0.4;
+  background: var(--bg-tertiary);
+  cursor: default;
+}
+
 /* === Config Panels === */
 .config-panel {
   display: flex;
