@@ -664,6 +664,13 @@ body {
 }
 
 /* === Responsive === */
+/* 寬螢幕：錯誤面板出現時讓出右側空間，面板並排而不遮表格 */
+@media (min-width: 1025px) {
+  .tab-page:has(.error-panel:not(.hidden)) .main-content {
+    padding-right: calc(340px + 2 * var(--spacing-lg));
+  }
+}
+
 @media (max-width: 1024px) {
   .toolbar {
     padding: 10px var(--spacing-md);

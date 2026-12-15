@@ -1029,10 +1029,35 @@ class Workspace {
   _scrollToCell(row, col) {
     const cell = this.el.gridContainer?.querySelector(`[data-row="${row}"][data-col="${col}"]`);
     if (cell) {
-      cell.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+      cell.scrollIntoView({ block: 'center', inline: 'center' });
+      this._unblockFromErrorPanel(cell);
       cell.classList.add('highlight');
       setTimeout(() => cell.classList.remove('highlight'), 2000);
     }
+  }
+
+  /**
+   * 浮動錯誤面板若蓋住儲存格，往上捲到面板上方（先捲表格容器，不夠再捲整頁）
+   */
+  _unblockFromErrorPanel(cell) {
+    const panel = this.el.errorPanel;
+    if (!panel || panel.classList.contains('hidden')) return;
+    const p = panel.getBoundingClientRect();
+    const c = cell.getBoundingClientRect();
+    const overlaps = c.right > p.left && c.left < p.right && c.bottom > p.top && c.top < p.bottom;
+    if (!overlaps) return;
+
+    let delta = c.bottom - p.top + 16;
+    const box = this.el.gridContainer;
+    const before = box.scrollTop;
+    box.scrollTop += delta;
+    delta -= box.scrollTop - before;
+    if (delta <= 0) return;
+
+    // 頁面底部留出面板高度，讓最後幾列也能捲到面板上方
+    const main = box.closest('.main-content');
+    if (main) main.style.paddingBottom = `${p.height + 32}px`;
+    window.scrollBy(0, delta);
   }
 
   _buildReportOptions() {
@@ -1084,6 +1109,8 @@ class Workspace {
     this.currentErrorIndex = -1;
     this.validator.reset();
     this.el.errorPanel?.classList.add('hidden');
+    const main = this.el.gridContainer?.closest('.main-content');
+    if (main) main.style.paddingBottom = '';
     this.el.btnFilterErrors?.classList.remove('active');
     if (this.el.errorList) this.el.errorList.innerHTML = '';
     this._setActionState({ canValidate: this.isLoaded, canDownload: false, success: false });
