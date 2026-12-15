@@ -928,7 +928,8 @@ class Workspace {
     }
 
     panel.classList.remove('hidden');
-    this._setErrorPanelCollapsed(false);
+    // 手機面板會蓋住半個畫面，預設收合（與 CSS 窄螢幕斷點一致）
+    this._setErrorPanelCollapsed(window.matchMedia('(max-width: 768px)').matches);
 
     if (this.el.errorCount) this.el.errorCount.textContent = results.errorCount;
 
