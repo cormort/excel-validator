@@ -268,7 +268,7 @@ class Workspace {
       <div class="error-panel hidden" data-ref="errorPanel">
         <div class="error-panel-header">
           <span class="error-panel-icon">⚠️</span>
-          <span class="error-panel-title">發現 <strong data-ref="errorCount">0</strong> 個錯誤</span>
+          <span class="error-panel-title">發現 <strong data-ref="errorCount">0</strong> 個錯誤<span data-ref="warningCountText"></span></span>
           <div class="error-panel-header-actions">
             <button type="button" class="btn btn-outline btn-sm btn-filter-errors" data-ref="btnFilterErrors" title="切換只顯示有錯誤的列">
               只看錯誤列
@@ -900,12 +900,14 @@ class Workspace {
         this._updateErrorPanel(results, this.sheetData[settings.headerRow - 1] || []);
         this._setActionState({
           canValidate: true,
-          canDownload: results.hasErrors,
+          canDownload: results.hasErrors || results.warnings.length > 0,
           success: !results.hasErrors,
         });
 
         if (results.hasErrors) {
           this.showToast('error', `發現 ${results.errorCount} 個錯誤`);
+        } else if (results.warnings.length > 0) {
+          this.showToast('success', `驗算完成，未發現錯誤（${results.warnings.length} 個警告）`);
         } else {
           this.showToast('success', '驗算完成，未發現錯誤！');
         }
@@ -921,7 +923,8 @@ class Workspace {
     const panel = this.el.errorPanel;
     if (!panel) return;
 
-    if (!results.hasErrors) {
+    const warnings = results.warnings || [];
+    if (!results.hasErrors && warnings.length === 0) {
       panel.classList.add('hidden');
       if (this.el.errorList) this.el.errorList.innerHTML = '';
       return;
@@ -932,6 +935,9 @@ class Workspace {
     this._setErrorPanelCollapsed(window.matchMedia('(max-width: 768px)').matches);
 
     if (this.el.errorCount) this.el.errorCount.textContent = results.errorCount;
+    if (this.el.warningCountText) {
+      this.el.warningCountText.textContent = warnings.length ? `、${warnings.length} 個警告` : '';
+    }
 
     const totalDiff = results.totalDiff;
     const absDiff = results.absTotalDiff ?? Math.abs(totalDiff);
@@ -979,6 +985,21 @@ class Workspace {
         });
         list.appendChild(item);
       });
+
+      warnings.forEach((w) => {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'error-list-item is-warning';
+        const loc = document.createElement('span');
+        loc.className = 'error-list-loc';
+        loc.textContent = `⚠ 警告 ${ReportGenerator._getCellName(w.row, w.col)}`;
+        const msg = document.createElement('span');
+        msg.className = 'error-list-msg';
+        msg.textContent = w.message;
+        item.append(loc, msg);
+        item.addEventListener('click', () => this._scrollToCell(w.row, w.col));
+        list.appendChild(item);
+      });
     }
 
     this._highlightActiveErrorItem();
@@ -1001,7 +1022,7 @@ class Workspace {
         ? `${this.currentErrorIndex + 1} / ${total}`
         : '';
     }
-    this.el.errorList?.querySelectorAll('.error-list-item').forEach((item, idx) => {
+    this.el.errorList?.querySelectorAll('.error-list-item:not(.is-warning)').forEach((item, idx) => {
       const active = idx === this.currentErrorIndex;
       item.classList.toggle('is-active', active);
       if (active) {
@@ -1069,6 +1090,7 @@ class Workspace {
       headers: this.sheetData[hRowIdx] || [],
       errors: this.validator.errors,
       corrections: this.validator.corrections,
+      warnings: this.validator.warnings,
       headerRowIndex: hRowIdx,
       startColIndex: settings.startCol - 1,
       endRowIndex: (settings.endRow || this.sheetData.length) - 1,
@@ -1077,7 +1099,7 @@ class Workspace {
   }
 
   downloadReport() {
-    if (this.validator.errors.size === 0) {
+    if (this.validator.errors.size === 0 && this.validator.warnings.length === 0) {
       this.showToast('error', '無錯誤可匯出');
       return;
     }

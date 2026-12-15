@@ -370,6 +370,14 @@
     font-size: 11px;
 }
 
+.error-list-item.is-warning .error-list-loc {
+    color: #b45309;
+}
+
+[data-theme="dark"] .error-list-item.is-warning .error-list-loc {
+    color: var(--warning);
+}
+
 .error-nav {
     display: flex;
     align-items: center;

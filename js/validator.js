@@ -6,6 +6,7 @@
 const Validator = {
     errors: new Map(),
     corrections: new Map(),
+    warnings: [],
     _tolerance: 1.0,
 
     /**
@@ -80,6 +81,18 @@ const Validator = {
                     selectedIndices, selectedSigns,
                 });
                 break;
+        }
+
+        // 警告：驗算範圍內存成文字的數字（本工具會加總，但 Excel 的 SUM 會略過）
+        this.warnings = [];
+        for (let r = hRowIdx + 1; r < maxRow; r++) {
+            const row = sheetData[r] || [];
+            for (let c = sColIdx; c < maxCol; c++) {
+                const val = row[c];
+                if (typeof val === 'string' && !isNaN(this._parseNumber(val))) {
+                    this.warnings.push({ row: r, col: c, message: `文字型數字「${val}」：Excel 的 SUM 不會加總這格` });
+                }
+            }
         }
 
         return this.getResults();
@@ -362,6 +375,7 @@ const Validator = {
             totalDiff,
             absTotalDiff,
             hasErrors: this.errors.size > 0,
+            warnings: this.warnings,
         };
     },
 
@@ -452,6 +466,7 @@ const Validator = {
     reset() {
         this.errors.clear();
         this.corrections.clear();
+        this.warnings = [];
     },
 };
 

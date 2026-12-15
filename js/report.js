@@ -42,11 +42,13 @@ const ReportGenerator = {
       headers,
       errors,
       corrections,
+      warnings = [],
       headerRowIndex,
       startColIndex,
       endRowIndex,
       endColIndex,
     } = options;
+    const warnKeys = new Set(warnings.map((w) => this._getKey(w.row, w.col)));
 
     // 建立修正後的資料副本
     const correctedData = sheetData.map((r) => (Array.isArray(r) ? [...r] : []));
@@ -146,6 +148,9 @@ const ReportGenerator = {
     th { background: #f1f5f9; font-weight: 600; }
     
     .err { background: #fee2e2; color: #991b1b; font-weight: 600; border: 2px solid var(--error); }
+    .warn { background: #fef3c7; color: #92400e; border: 2px solid #f59e0b; }
+    .stat-value.warning { color: #b45309; }
+    .warn-loc { background: #f59e0b; }
     .fixed { background: #d1fae5; color: #065f46; font-weight: 600; }
     .diff { color: var(--error); font-weight: 700; }
     
@@ -202,6 +207,10 @@ const ReportGenerator = {
         ${hasMixedSigns ? `<div class="stat-label" style="margin-top:4px;">淨差額：${totalDiff >= 0 ? '+' : ''}${totalDiff.toLocaleString()}</div>` : ''}
       </div>
       <div class="stat-card">
+        <div class="stat-label">警告數（文字型數字）</div>
+        <div class="stat-value warning">${warnings.length}</div>
+      </div>
+      <div class="stat-card">
         <div class="stat-label">產生時間</div>
         <div class="stat-value" style="font-size: 16px;">${new Date().toLocaleString()}</div>
       </div>
@@ -222,11 +231,23 @@ const ReportGenerator = {
         `).join('')}
       </ul>
     </div>
+    ${warnings.length ? `
+    <h2>🟡 警告</h2>
+    <div class="section">
+      <ul class="error-list">
+        ${warnings.map(w => `
+          <li class="error-item">
+            <span class="error-loc warn-loc">${this._getCellName(w.row, w.col)}</span>
+            <div class="error-detail">${_escReportHtml(w.message)}</div>
+          </li>
+        `).join('')}
+      </ul>
+    </div>` : ''}
     
-    <h2>🔴 原始資料 (錯誤標示)</h2>
+    <h2>🔴 原始資料 (錯誤與警告標示)</h2>
     <div class="section">
       <div class="section-body">
-        ${this._generateTableHTML(sheetData, headers, errors, null, 'original', headerRowIndex, startColIndex, endRowIndex, endColIndex)}
+        ${this._generateTableHTML(sheetData, headers, errors, null, 'original', headerRowIndex, startColIndex, endRowIndex, endColIndex, warnKeys)}
       </div>
     </div>
     
@@ -255,7 +276,7 @@ const ReportGenerator = {
   /**
    * 產生表格 HTML
    */
-  _generateTableHTML(data, headers, errors, corrections, type, hRowIdx, sCol, eRow, eCol) {
+  _generateTableHTML(data, headers, errors, corrections, type, hRowIdx, sCol, eRow, eCol, warnKeys = null) {
     let html = '<table><thead><tr><th>列</th>';
 
     for (let c = sCol; c <= eCol && c < headers.length; c++) {
@@ -275,6 +296,7 @@ const ReportGenerator = {
         const display = typeof val === 'number' ? val.toLocaleString() : (val ?? '');
 
         let cls = '';
+        if (type === 'original' && warnKeys?.has(key)) cls = 'warn';
         if (type === 'original' && errors?.has(key)) cls = 'err';
         if (type === 'corrected' && corrections?.has(key)) cls = 'fixed';
 
