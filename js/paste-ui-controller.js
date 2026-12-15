@@ -139,6 +139,15 @@ const PasteUIController = {
             }, 50);
         });
 
+        // 載入範例報表：轉成 TSV 走與貼上相同的路徑
+        document.getElementById('p-btnLoadSample')?.addEventListener('click', () => {
+            const tsv = GridShared.SAMPLE_DATA.map((row) => row.join('\t')).join('\n');
+            if (PasteApp.loadPastedData(tsv)) {
+                this.elements.pasteArea?.classList.add('hidden');
+                this.elements.gridContainer?.classList.remove('hidden');
+            }
+        });
+
         // 重新貼上
         this.elements.btnRepaste?.addEventListener('click', () => {
             PasteApp.reset();
