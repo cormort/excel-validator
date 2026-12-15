@@ -58,7 +58,6 @@ excel-validator-main/
 │   ├── grid-shared.js     # 表格共用工具與範例資料
 │   ├── workspace.js       # 檔案／貼上工作區 UI
 │   └── report.js          # 報告產生模組
-├── mcp/                   # MCP server：讓 AI agent 呼叫驗算引擎（見 mcp/README.md）
 ├── demo.mp4               # 操作示範影片
 ├── README.md
 └── LICENSE
