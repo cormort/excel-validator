@@ -46,6 +46,9 @@ class Workspace {
           <span>📁</span> 載入 Excel
         </button>
         <input type="file" data-ref="fileInput" accept=".xlsx,.xls,.ods,.csv" style="display: none" />
+        <button type="button" class="btn btn-outline hidden" data-ref="btnHome" title="清除目前資料，回到載入畫面">
+          <span>🏠</span> 回到初始畫面
+        </button>
         <div class="input-group" data-ref="sheetGroup" style="display: none">
           <select class="select" data-ref="sheetSelector" aria-label="選擇工作表"></select>
         </div>
@@ -346,6 +349,7 @@ class Workspace {
     // 檔案模式專屬事件
     if (this.type === 'file') {
       this.el.btnLoadFile?.addEventListener('click', () => this.el.fileInput?.click());
+      this.el.btnHome?.addEventListener('click', () => this.returnToStart());
       this.el.fileInput?.addEventListener('change', (e) => {
         const file = e.target.files?.[0];
         if (file) {
@@ -375,7 +379,7 @@ class Workspace {
         }
         this.loadPastedData(text);
       });
-      this.el.btnRepaste?.addEventListener('click', () => this.returnToPasteInput());
+      this.el.btnRepaste?.addEventListener('click', () => this.returnToStart());
     }
 
     // 載入範例報表
@@ -595,6 +599,7 @@ class Workspace {
     // 切換顯示表格
     if (this.type === 'file') {
       this.el.dropzone?.classList.add('hidden');
+      this.el.btnHome?.classList.remove('hidden');
     } else {
       this.el.pasteArea?.classList.add('hidden');
       this.el.btnRepaste?.classList.remove('hidden');
@@ -608,7 +613,10 @@ class Workspace {
     return range;
   }
 
-  returnToPasteInput() {
+  /**
+   * 清除目前資料，回到初始畫面（檔案頁：上傳區；貼上頁：貼上框）
+   */
+  returnToStart() {
     this.sheetData = [];
     this.isLoaded = false;
     this.selectedIndices = [];
@@ -618,8 +626,12 @@ class Workspace {
     this.el.smartDetectPanel?.classList.add('hidden');
     this.el.logicHint?.classList.add('hidden');
     this.el.btnRepaste?.classList.add('hidden');
+    this.el.btnHome?.classList.add('hidden');
     this.el.gridContainer?.classList.add('hidden');
     this.el.pasteArea?.classList.remove('hidden');
+    this.el.dropzone?.classList.remove('hidden');
+    if (this.el.fileInput) this.el.fileInput.value = '';
+    if (this.el.sheetGroup) this.el.sheetGroup.style.display = 'none';
     if (this.el.pasteInput) {
       this.el.pasteInput.value = '';
       this.el.pasteInput.focus();
