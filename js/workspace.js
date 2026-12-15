@@ -385,7 +385,11 @@ class Workspace {
     });
 
     // 驗算模式與說明
-    this.el.calcMode?.addEventListener('change', (e) => this.setMode(e.target.value));
+    this.el.calcMode?.addEventListener('change', (e) => {
+      // 正在看範例時切換模式，直接換成該模式的範例
+      if (this.isSample) this.loadSampleData(e.target.value);
+      else this.setMode(e.target.value);
+    });
     this.el.btnModeHelp?.addEventListener('click', () => this.onOpenModeHelp?.(this));
 
     // Toggle 配置面板
@@ -541,25 +545,39 @@ class Workspace {
   }
 
   /**
-   * 載入內建範例報表（自動套用推薦並預選第 1 欄，讓使用者一鍵就能執行驗算）
+   * 載入目前驗算模式的內建範例，並預先設好關鍵字與選取，讓使用者一鍵就能執行驗算
    */
-  loadSampleData() {
-    const sample = GridShared.SAMPLE_DATA.map((row) => [...row]);
+  loadSampleData(mode = this.currentMode) {
+    if (!GridShared.SAMPLES[mode]) mode = 'vertical_group';
+    const s = GridShared.SAMPLES[mode];
+    const sample = s.data.map((row) => [...row]);
     if (this.type === 'file') {
-      ExcelParser.workbook = { SheetNames: ['範例預算表'], Sheets: {} };
-      ExcelParser.currentSheet = '範例預算表';
+      ExcelParser.workbook = { SheetNames: [s.name], Sheets: {} };
+      ExcelParser.currentSheet = s.name;
       ExcelParser.sheetData = sample;
-      this._updateSheetSelector(['範例預算表'], '範例預算表');
+      this._updateSheetSelector([s.name], s.name);
+    }
+    if (s.keyword1 !== undefined) {
+      if (this.el.keyword1) this.el.keyword1.value = s.keyword1;
+      if (this.el.keyword2) this.el.keyword2.value = s.keyword2;
+      if (s.sumDirection && this.el.sumDirection) this.el.sumDirection.value = s.sumDirection;
     }
 
-    this._loadDataArray(sample, { autoApply: true, forceAutoApply: true });
-    this.showToast('success', '已載入範例預算表，可直接點擊「執行驗算」體驗！');
+    this._loadDataArray(sample, { autoApply: false });
+    this.el.smartDetectPanel?.classList.add('hidden');
+    this.setMode(mode, { syncSelect: true });
+    this.selectedIndices = [...(s.select || [])];
+    this.selectedIndices.forEach((i) => this.selectedSigns.set(i, s.signs?.[i] ?? 1));
+    this.updateSelectionVisuals();
+    this.isSample = true;
+    this.showToast('success', `已載入${s.name}，可直接點擊「執行驗算」體驗！切換驗算模式會換成對應範例`);
   }
 
   /**
    * 統一載入二維資料陣列的流程
    */
-  _loadDataArray(data, { autoApply = true, forceAutoApply = false } = {}) {
+  _loadDataArray(data, { autoApply = true } = {}) {
+    this.isSample = false;
     this.sheetData = data;
     this.isLoaded = true;
     this.selectedIndices = [];
@@ -585,7 +603,7 @@ class Workspace {
 
     this._setActionState({ canValidate: true, canDownload: false, success: false });
     this._updateUIForMode(this.currentMode);
-    this._runSmartDetection(autoApply, { forceAutoApply });
+    this._runSmartDetection(autoApply);
     this.renderGrid();
     return range;
   }
@@ -624,7 +642,7 @@ class Workspace {
     }
   }
 
-  _runSmartDetection(autoApply = true, { forceAutoApply = false } = {}) {
+  _runSmartDetection(autoApply = true) {
     const headerRow = parseInt(this.el.headerRow?.value, 10) || 1;
     const result = SmartDetect.analyze(this.sheetData, headerRow - 1);
     const panel = this.el.smartDetectPanel;
@@ -646,8 +664,8 @@ class Workspace {
       this.el.smartDetectResult.textContent = `${modeInfo.name}（${result.confidence}% 信心度）- ${this.recommendedReasons}`;
     }
 
-    if ((autoApply && result.confidence >= 70) || forceAutoApply) {
-      this.applyRecommendation({ silent: forceAutoApply });
+    if (autoApply && result.confidence >= 70) {
+      this.applyRecommendation();
     }
   }
 
